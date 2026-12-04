@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, signal, viewChild } from '@angular/core';
+import { CompanyContextService } from '../../../core/services/company-context';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DataTable, DataTableColumn } from '../../../shared/data-table/data-table';
@@ -8,7 +9,11 @@ import { Product } from '../../../core/models/product.model';
 import { AuthService } from '../../../core/services/auth';
 import { ToastService } from '../../../shared/toast/toast.service';
 import { ProductFormModal } from '../product-form-modal/product-form-modal';
+import { ProductImportModal } from '../product-import-modal/product-import-modal';
+import { ImportProductsResult } from '../../../core/models/product-import.model';
 import { InventoryTabs } from '../inventory-tabs/inventory-tabs';
+import { StockBadge } from '../../../shared/stock-badge/stock-badge';
+import { InfoHint } from '../../../shared/info-hint/info-hint';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 
@@ -16,13 +21,16 @@ const SEARCH_DEBOUNCE_MS = 400;
 
 @Component({
   selector: 'app-products-list',
-  imports: [DataTable, RouterLink, SearchInput, ProductFormModal, InventoryTabs],
+  imports: [DataTable, RouterLink, SearchInput, ProductFormModal, ProductImportModal, InventoryTabs, StockBadge, InfoHint],
   templateUrl: './products-list.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ProductsList {
   private productsService = inject(ProductsService);
   private auth = inject(AuthService);
+  private companyContext = inject(CompanyContextService);
+  // El precio rebajado solo existe para la landing: sin landing se muestra el precio normal.
+  hasStore = computed(() => this.companyContext.company()?.settings.hasPublicStorefront === true);
   private toast = inject(ToastService);
   private route = inject(ActivatedRoute);
 
@@ -40,26 +48,31 @@ export class ProductsList {
   errorMessage = signal<string | null>(null);
   search = signal('');
   statusFilter = signal<StatusFilter>('all');
+  // Solo productos en o bajo su stock mínimo (agotados incluidos). Se puede
+  // llegar ya filtrado desde el Inicio con ?stock=low.
+  lowStockOnly = signal(false);
   updatingId = signal<string | null>(null);
 
   private searchTimeout?: ReturnType<typeof setTimeout>;
 
   private nameTpl = viewChild.required<TemplateRef<{ $implicit: Product }>>('nameTpl');
+  private stockTpl = viewChild.required<TemplateRef<{ $implicit: Product }>>('stockTpl');
   private priceTpl = viewChild.required<TemplateRef<{ $implicit: Product }>>('priceTpl');
-  private activeTpl = viewChild.required<TemplateRef<{ $implicit: Product }>>('activeTpl');
   private actionsTpl = viewChild.required<TemplateRef<{ $implicit: Product }>>('actionsTpl');
 
   columns = computed<DataTableColumn<Product>[]>(() => [
-    { key: 'code', label: 'Código' },
-    { key: 'name', label: 'Nombre', cellTemplate: this.nameTpl() },
-    { key: 'currentStock', label: 'Stock' },
-    { key: 'salePrice', label: 'Precio', cellTemplate: this.priceTpl() },
-    { key: 'isActive', label: 'Estado', cellTemplate: this.activeTpl() },
+    { key: 'name', label: 'Producto', cellTemplate: this.nameTpl() },
+    { key: 'currentStock', label: 'Stock', cellTemplate: this.stockTpl() },
+    { key: 'salePrice', label: 'Precio de venta', cellTemplate: this.priceTpl() },
     { key: 'id', label: '', cellTemplate: this.actionsTpl() },
   ]);
 
   constructor() {
     // Permite llegar con un producto precargado para editar (ej. desde el Dashboard: ?edit=<id>).
+    if (this.route.snapshot.queryParamMap.get('stock') === 'low') {
+      this.lowStockOnly.set(true);
+    }
+
     const editParam = this.route.snapshot.queryParamMap.get('edit');
     if (editParam) {
       this.openEditModal(editParam);
@@ -76,7 +89,7 @@ export class ProductsList {
     const filter = this.statusFilter();
     const isActive = filter === 'all' ? undefined : filter === 'active';
 
-    this.productsService.list(this.page(), this.pageSize(), { search: search || undefined, isActive }).subscribe({
+    this.productsService.list(this.page(), this.pageSize(), { search: search || undefined, isActive, lowStock: this.lowStockOnly() || undefined }).subscribe({
       next: result => {
         this.products.set(result.items);
         this.totalCount.set(result.totalCount);
@@ -102,6 +115,12 @@ export class ProductsList {
     this.load();
   }
 
+  toggleLowStock() {
+    this.lowStockOnly.set(!this.lowStockOnly());
+    this.page.set(1);
+    this.load();
+  }
+
   onPageChange(page: number) {
     this.page.set(page);
     this.load();
@@ -111,6 +130,13 @@ export class ProductsList {
     this.pageSize.set(size);
     this.page.set(1);
     this.load();
+  }
+
+  showImportModal = signal(false);
+
+  // La lista se refresca al terminar; el modal queda abierto mostrando el resultado.
+  onImported(result: ImportProductsResult) {
+    if (result.created) this.load();
   }
 
   openCreateModal() {

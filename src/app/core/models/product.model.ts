@@ -2,6 +2,10 @@
 // Create/Update/Activate/Deactivate/Kardex → Admin, Warehouse (Assistant es solo lectura).
 export type ProductType = 'RawMaterial' | 'Finished' | 'Service' | 'Kit' | 'Consumable';
 
+// Calculado por el backend: OutOfStock (stock <= 0), Low (stock <= mínimo),
+// Normal, o NotTracked si el producto no controla stock.
+export type StockStatus = 'OutOfStock' | 'Low' | 'Normal' | 'NotTracked';
+
 export interface Product {
   id: string;
   code: string;
@@ -16,7 +20,8 @@ export interface Product {
   hasVariants: boolean;
   currentStock: number;
   minimumStock: number;
-  averageCost: number;
+  stockStatus: StockStatus;
+  averageCost: number | null; // null para Ventas (no ve costos)
   salePrice: number | null;
   // Descuento opcional: sin fechas queda activo indefinidamente; con ambas,
   // se prende y apaga solo. isDiscountActive lo calcula el backend (ya
@@ -43,6 +48,8 @@ export interface ProductListFilters {
   isActive?: boolean;
   tracksStock?: boolean;
   hasVariants?: boolean;
+  // Solo productos que controlan stock y están en o bajo su mínimo.
+  lowStock?: boolean;
 }
 
 // currentStock y averageCost no se mandan nunca — arrancan en 0 y solo se
@@ -65,8 +72,8 @@ export interface CreateProductRequest {
   attributes?: Record<string, unknown>;
 }
 
-// Mismo body que crear, hasVariants incluido — confirmado que el backend ya
-// lo acepta en el PUT (antes no se podía cambiar después de creado).
+// Mismo body que crear. hasVariants en el PUT solo sirve para desmarcarlo (las
+// variantes no están soportadas). Sin attributes, el backend conserva las que había.
 export interface UpdateProductRequest {
   code: string;
   name: string;

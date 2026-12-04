@@ -7,16 +7,17 @@ import { Purchase, PurchaseStatus } from '../../../core/models/purchase.model';
 import { PurchasePaymentsService } from '../../../core/services/purchase-payments';
 import { PurchasePayment } from '../../../core/models/purchase-payment.model';
 import { PaymentMethodsService } from '../../../core/services/payment-methods';
-import { PaymentMethod } from '../../../core/models/payment-method.model';
+import { PaymentMethod, paymentMethodLabel } from '../../../core/models/payment-method.model';
 import { ToastService } from '../../../shared/toast/toast.service';
 import { Modal } from '../../../shared/modal/modal';
 import { ConfirmDialog } from '../../../shared/confirm-dialog/confirm-dialog';
+import { AuthService } from '../../../core/services/auth';
 import { PurchaseFormModal } from '../purchase-form-modal/purchase-form-modal';
 
 type PurchaseConfirmAction = 'receive' | 'cancel';
 
 const STATUS_LABELS: Record<PurchaseStatus, string> = {
-  Pending: 'Pendiente',
+  Pending: 'Por recibir',
   Received: 'Recibida',
   Cancelled: 'Cancelada',
 };
@@ -36,6 +37,9 @@ const STATUS_BADGE_CLASS: Record<PurchaseStatus, string> = {
 export class PurchaseDetailModal implements OnInit {
   private purchasesService = inject(PurchasesService);
   private purchasePaymentsService = inject(PurchasePaymentsService);
+  private auth = inject(AuthService);
+  // Pagar al proveedor es solo del Admin: Almacén ve la compra, no su dinero (el API le da 403).
+  isAdmin = computed(() => this.auth.currentUser()?.role === 'Admin');
   private paymentMethodsService = inject(PaymentMethodsService);
   private toast = inject(ToastService);
   private fb = inject(FormBuilder);
@@ -58,6 +62,20 @@ export class PurchaseDetailModal implements OnInit {
   paymentErrorMessage = signal<string | null>(null);
 
   totalPaid = computed(() => this.payments().reduce((sum, p) => sum + p.amount, 0));
+  // "QR", "Efectivo"… en vez del nombre interno de la cuenta ("QR Banco Unión").
+  methodLabel = (m: PaymentMethod) => paymentMethodLabel(m, this.paymentMethods());
+  payMethodLabel = (methodId: string | null, fallback: string | null) => {
+    const m = this.paymentMethods().find(x => x.id === methodId);
+    return m ? this.methodLabel(m) : (fallback ?? 'Pago');
+  };
+  paymentMethodsSummary = computed(() =>
+    [...new Set(this.payments().map(p => this.payMethodLabel(p.paymentMethodId, p.paymentMethodName)))].join(' + '),
+  );
+  paidPercent = computed(() => {
+    const total = this.purchase()?.total ?? 0;
+    return total > 0 ? Math.min(100, Math.round((this.totalPaid() / total) * 100)) : 0;
+  });
+
   balanceDue = computed(() => {
     const total = this.purchase()?.total;
     return total != null ? Math.max(0, total - this.totalPaid()) : null;
@@ -75,6 +93,10 @@ export class PurchaseDetailModal implements OnInit {
 
   ngOnInit(): void {
     this.load();
+    if (!this.isAdmin()) {
+      this.paymentsLoading.set(false);
+      return;
+    }
     this.loadPayments();
 
     this.paymentMethodsService.list({ isActive: true }).subscribe({
@@ -157,6 +179,8 @@ export class PurchaseDetailModal implements OnInit {
           this.paymentModalOpen.set(false);
           this.toast.success(markAsPaid ? 'Pago registrado como pagado.' : 'Pago registrado. Queda pendiente en Caja.');
           this.loadPayments();
+          // Avisar a la lista: su columna "Pago" depende de los pagos.
+          this.updated.emit(purchase);
         },
         error: (err: HttpErrorResponse) => {
           this.submittingPayment.set(false);

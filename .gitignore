@@ -45,3 +45,9 @@ Thumbs.db
 
 # Local Netlify folder
 .netlify
+
+# Claude Code (configuración local, no se sube)
+.claude/
+
+# Lista de skills instaladas (local)
+skills-lock.json

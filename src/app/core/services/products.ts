@@ -1,3 +1,4 @@
+import { ImportProductItem, ImportProductsResult, ProductImportPreview } from '../models/product-import.model';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
@@ -26,6 +27,7 @@ export class ProductsService {
     if (filters?.isActive !== undefined) params = params.set('isActive', filters.isActive);
     if (filters?.tracksStock !== undefined) params = params.set('tracksStock', filters.tracksStock);
     if (filters?.hasVariants !== undefined) params = params.set('hasVariants', filters.hasVariants);
+    if (filters?.lowStock) params = params.set('lowStock', true);
 
     return this.http.get<PagedResult<Product>>(BASE_URL, { params });
   }
@@ -38,8 +40,24 @@ export class ProductsService {
     return this.http.post<Product>(BASE_URL, body);
   }
 
+  // Lee el Excel/CSV y devuelve qué se importaría (no guarda nada).
+  previewImport(file: File): Observable<ProductImportPreview> {
+    const body = new FormData();
+    body.append('file', file);
+    return this.http.post<ProductImportPreview>(`${BASE_URL}/import/preview`, body);
+  }
+
+  importProducts(items: ImportProductItem[]): Observable<ImportProductsResult> {
+    return this.http.post<ImportProductsResult>(`${BASE_URL}/import`, { items });
+  }
+
   update(id: string, body: UpdateProductRequest): Observable<Product> {
     return this.http.put<Product>(`${BASE_URL}/${id}`, body);
+  }
+
+  // Solo el precio de venta (ej. desde una compra cuando subió el costo).
+  updateSalePrice(id: string, salePrice: number): Observable<void> {
+    return this.http.patch<void>(`${BASE_URL}/${id}/sale-price`, { salePrice });
   }
 
   activate(id: string): Observable<void> {
