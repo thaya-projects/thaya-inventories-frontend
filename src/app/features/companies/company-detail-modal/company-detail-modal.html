@@ -148,6 +148,13 @@
     <div class="mt-6 flex flex-wrap items-center gap-3 border-t border-gr-border-lite pt-6">
       <button
         type="button"
+        (click)="openUsersModal()"
+        class="rounded-sm bg-gr-bg px-5 py-2.5 font-semibold text-gr-sub transition hover:bg-gr-border-lite hover:text-gr-text"
+      >
+        Usuarios y sesiones móviles
+      </button>
+      <button
+        type="button"
         (click)="openResetModal()"
         class="rounded-sm bg-gr-bg px-5 py-2.5 font-semibold text-gr-sub transition hover:bg-gr-border-lite hover:text-gr-text"
       >
@@ -177,5 +184,9 @@
       (close)="closeResetModal()"
       (confirmed)="resetAdminPassword($event)"
     />
+  }
+
+  @if (usersModalOpen()) {
+    <app-company-users-modal [companyId]="c.id" [companyName]="c.name" (close)="closeUsersModal()" />
   }
 }

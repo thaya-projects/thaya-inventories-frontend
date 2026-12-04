@@ -4,6 +4,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Modal } from '../../../shared/modal/modal';
 import { ConfirmDialog } from '../../../shared/confirm-dialog/confirm-dialog';
 import { ResetPasswordModal, ResetPasswordResult } from '../../../shared/reset-password-modal/reset-password-modal';
+import { CompanyUsersModal } from '../company-users-modal/company-users-modal';
 import { CompaniesService } from '../../../core/services/companies';
 import { Company } from '../../../core/models/company.model';
 import { subscriptionStatusBadgeClass, subscriptionStatusLabel } from '../../../shared/subscription-status';
@@ -16,7 +17,7 @@ import { ToastService } from '../../../shared/toast/toast.service';
 // falta un segundo fetch solo para pintar el modal.
 @Component({
   selector: 'app-company-detail-modal',
-  imports: [Modal, DatePipe, ConfirmDialog, ResetPasswordModal],
+  imports: [Modal, DatePipe, ConfirmDialog, ResetPasswordModal, CompanyUsersModal],
   templateUrl: './company-detail-modal.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -33,6 +34,8 @@ export class CompanyDetailModal implements OnInit {
 
   resetModalOpen = signal(false);
   resettingPassword = signal(false);
+
+  usersModalOpen = signal(false);
 
   statusBadgeClass = subscriptionStatusBadgeClass;
   statusLabel = subscriptionStatusLabel;
@@ -160,6 +163,14 @@ export class CompanyDetailModal implements OnInit {
         this.logoError.set(typeof err.error?.error === 'string' ? err.error.error : 'No se pudo subir el logo.');
       },
     });
+  }
+
+  openUsersModal() {
+    this.usersModalOpen.set(true);
+  }
+
+  closeUsersModal() {
+    this.usersModalOpen.set(false);
   }
 
   openResetModal() {
