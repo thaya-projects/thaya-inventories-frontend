@@ -1,0 +1,124 @@
+<app-modal [title]="modalTitle()" size="lg" (close)="close.emit()">
+  @if (view() === 'users') {
+    @if (usersError()) {
+      <div class="mb-6 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger">
+        {{ usersError() }}
+      </div>
+    }
+
+    @if (loadingUsers()) {
+      <p class="text-gr-sub">Cargando usuarios...</p>
+    } @else if (users().length === 0) {
+      <p class="text-gr-sub">Esta empresa no tiene usuarios todavía.</p>
+    } @else {
+      <div class="overflow-x-auto rounded-lg border border-gr-border">
+        <table class="w-full text-left text-sm">
+          <thead>
+            <tr class="border-b border-gr-border-lite bg-gr-bg text-xs font-medium tracking-wide text-gr-muted uppercase">
+              <th class="px-4 py-3">Nombre</th>
+              <th class="px-4 py-3">Correo</th>
+              <th class="px-4 py-3">Rol</th>
+              <th class="px-4 py-3">Estado</th>
+              <th class="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (u of users(); track u.id) {
+              <tr class="border-b border-gr-border-lite last:border-b-0">
+                <td class="px-4 py-3 text-gr-text">{{ u.fullName }}</td>
+                <td class="px-4 py-3 text-gr-sub">{{ u.email }}</td>
+                <td class="px-4 py-3 text-gr-text">{{ roleLabel(u.role) }}</td>
+                <td class="px-4 py-3">
+                  @if (u.isActive) {
+                    <span class="rounded-full bg-gr-success-bg px-2.5 py-0.5 text-xs font-medium text-gr-success">Activo</span>
+                  } @else {
+                    <span class="rounded-full bg-gr-danger-bg px-2.5 py-0.5 text-xs font-medium text-gr-danger">Inactivo</span>
+                  }
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <button
+                    type="button" (click)="openSessions(u)"
+                    class="cursor-pointer text-sm font-medium text-gr-primary transition hover:text-gr-gold"
+                  >
+                    Ver sesiones
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  } @else {
+    <button
+      type="button" (click)="backToUsers()"
+      class="mb-4 inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-gr-sub transition hover:text-gr-text"
+    >
+      <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 18 9 12 15 6"/>
+      </svg>
+      Volver a usuarios
+    </button>
+
+    @if (sessionsError()) {
+      <div class="mb-6 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger">
+        {{ sessionsError() }}
+      </div>
+    }
+
+    @if (loadingSessions()) {
+      <p class="text-gr-sub">Cargando sesiones...</p>
+    } @else {
+      <p class="mb-4 text-sm text-gr-sub">
+        Dispositivos móviles en uso:
+        <span class="font-semibold" [class]="mobileSessionsCount() >= maxMobileDevices ? 'text-gr-danger' : 'text-gr-text'">
+          {{ mobileSessionsCount() }} / {{ maxMobileDevices }}
+        </span>
+      </p>
+
+      @if (sessions().length === 0) {
+        <p class="text-gr-sub">Este usuario no tiene sesiones activas.</p>
+      } @else {
+        <div class="space-y-3">
+          @for (s of sessions(); track s.id) {
+            <div class="flex items-center justify-between gap-4 rounded-sm border border-gr-border-lite bg-gr-surface px-4 py-3">
+              <div>
+                <p class="flex items-center gap-2 text-sm font-medium text-gr-text">
+                  @if (s.clientType === 'Mobile') {
+                    <span class="rounded-full bg-gr-info-bg px-2 py-0.5 text-xs font-medium text-gr-info">Móvil</span>
+                  } @else {
+                    <span class="rounded-full bg-gr-border-lite px-2 py-0.5 text-xs font-medium text-gr-sub">Web</span>
+                  }
+                  {{ s.deviceInfo ?? '—' }}
+                </p>
+                <p class="mt-1 text-xs text-gr-muted">
+                  Desde {{ s.createdAt | date: 'dd/MM/yyyy HH:mm' }} · Vence {{ s.expiresAt | date: 'dd/MM/yyyy HH:mm' }}
+                </p>
+              </div>
+              <button
+                type="button" (click)="askCloseSession(s)"
+                [disabled]="closingSessionId() === s.id"
+                class="shrink-0 cursor-pointer rounded-sm bg-gr-danger-bg px-3.5 py-2 text-sm font-medium text-gr-danger transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Cerrar sesión
+              </button>
+            </div>
+          }
+        </div>
+      }
+    }
+  }
+</app-modal>
+
+@if (closeTarget(); as session) {
+  <app-confirm-dialog
+    title="Cerrar sesión"
+    [message]="'¿Cerrar esta sesión de ' + (selectedUser()?.fullName ?? '') + '? Va a tener que volver a iniciar sesión en ese dispositivo.'"
+    confirmLabel="Cerrar sesión"
+    cancelLabel="Volver"
+    [danger]="true"
+    [working]="closingSessionId() === session.id"
+    (close)="closeCloseConfirm()"
+    (confirmed)="confirmCloseSession()"
+  />
+}
