@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, output, signal } from '@angular/core';
+import { localToday } from '../../../shared/local-date';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -37,7 +38,7 @@ export class MovementAdjustmentModal implements OnInit {
   // (MultiWarehouseNotSupportedException) si usesMultiWarehouse está activado.
   blockedByMultiWarehouse = computed(() => this.companyContext.company()?.settings.usesMultiWarehouse === true);
 
-  today = new Date().toISOString().slice(0, 10);
+  today = localToday(inject(CompanyContextService).timeZone());
 
   form = this.fb.group({
     date: [this.today, Validators.required],

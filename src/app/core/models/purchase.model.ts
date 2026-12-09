@@ -17,6 +17,11 @@ export interface PurchaseItemResponse {
   // Texto libre, sin validación de formato/unicidad. Al recibir la compra,
   // el movimiento In generado copia este valor automáticamente.
   lotOrSerial: string | null;
+  // 002 — quantity y unitCost están en la presentación; baseQuantity = quantity × factor.
+  presentationId?: string | null;
+  presentationName?: string | null;
+  factor?: number;
+  baseQuantity?: number;
 }
 
 export interface Purchase {
@@ -63,6 +68,8 @@ export interface PurchaseItemRequest {
   unitCost: number;
   // Opcional, máx. 40 caracteres — texto libre, aunque se genere con /api/lots/next.
   lotOrSerial?: string | null;
+  // 002 — null = unidad base. quantity y unitCost son por presentación.
+  presentationId?: string | null;
 }
 
 export interface SavePurchaseRequest {

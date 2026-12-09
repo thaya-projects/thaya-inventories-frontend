@@ -1,8 +1,10 @@
-import { ChangeDetectionStrategy, Component, EventEmitter, Output, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Output, computed, effect, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router } from '@angular/router';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
 import { AuthService } from '../../core/services/auth';
+import { CompanyContextService } from '../../core/services/company-context';
+import { CashSessionsService } from '../../core/services/cash-sessions';
 import { NotificationBell } from '../notification-bell/notification-bell';
 import { UserMenu } from '../user-menu/user-menu';
 
@@ -30,6 +32,9 @@ const PAGE_NAMES: Record<string, string> = {
   '/sales':                    'Ventas',
   '/sales/new':                'Nueva venta',
   '/sales/customers':          'Clientes',
+  '/sales/promotions':         'Promociones',
+  '/cash/register':            'Mi caja',
+  '/cash/sessions':            'Cierres de caja',
   '/cash/payments':            'Pagos',
   '/cash/receivables':         'Por cobrar',
   '/cash/payables':            'Por pagar',
@@ -45,7 +50,7 @@ function formatDateEs(date: Date): string {
 
 @Component({
   selector: 'app-header',
-  imports: [NotificationBell, UserMenu],
+  imports: [NotificationBell, UserMenu, RouterLink],
   templateUrl: './header.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -54,6 +59,16 @@ export class Header {
 
   private router = inject(Router);
   private auth = inject(AuthService);
+  private companyContext = inject(CompanyContextService);
+  private cashSessions = inject(CashSessionsService);
+
+  // 002 — indicador de caja para quien cobra: "Caja #12" (abierta) o "Abrir caja".
+  // Solo si la empresa usa caja por usuario; en fábricas no aparece.
+  showCashIndicator = computed(() => {
+    const role = this.auth.currentUser()?.role;
+    return (role === 'Admin' || role === 'Assistant') && this.companyContext.usesCashRegister();
+  });
+  currentCash = this.cashSessions.currentSession;
 
   // Campana: solo roles de empresa, no SuperAdmin (mismo shell para ambos).
   showNotificationBell = computed(() => this.auth.currentUser()?.role !== 'SuperAdmin');
@@ -80,4 +95,10 @@ export class Header {
     return 'THAYA';
   });
   today = formatDateEs(new Date());
+
+  constructor() {
+    effect(() => {
+      if (this.showCashIndicator()) this.cashSessions.ensureCurrentLoaded();
+    });
+  }
 }

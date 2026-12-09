@@ -1,8 +1,10 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { forkJoin } from 'rxjs';
 import { CompanyService } from './company';
 import { CompanyProfile } from '../models/company-profile.model';
 import { CompanySubscriptionView } from '../models/company-subscription-view.model';
+
+export const DEFAULT_TIME_ZONE = 'America/La_Paz';
 
 // Estado de "mi empresa" (perfil + suscripción) para roles no-SuperAdmin.
 // Se carga una sola vez por sesión (desde Shell) y alimenta tanto el filtrado
@@ -17,6 +19,17 @@ export class CompanyContextService {
 
   readonly company = this.companySig.asReadonly();
   readonly subscription = this.subscriptionSig.asReadonly();
+  // 002 — ajustes nuevos con sus valores por defecto ya resueltos (settings es un
+  // objeto libre: una clave ausente nunca debe romper la pantalla).
+  readonly timeZone = computed(() => this.companySig()?.settings?.timeZone || DEFAULT_TIME_ZONE);
+  // Apagada hasta que la empresa la active en "Mi empresa" (igual que en el backend).
+  readonly usesCashRegister = computed(() => this.companySig()?.settings?.usesCashRegister === true);
+  readonly sellsInPacks = computed(() => this.companySig()?.settings?.sellsInPacks === true);
+  readonly maxManualDiscountPercent = computed(() => {
+    const value = this.companySig()?.settings?.maxManualDiscountPercent;
+    return typeof value === 'number' && value >= 0 && value <= 100 ? value : 10;
+  });
+
   loading = signal(false);
   errorMessage = signal<string | null>(null);
 

@@ -148,9 +148,29 @@
             <h2 class="text-lg font-semibold text-gr-text">Agregar productos</h2>
             <p class="mb-4 text-sm text-gr-sub">Busca y agrega los productos al pedido.</p>
 
+            <!-- 002: combos vigentes (solo si hay). Un toque agrega el combo entero. -->
+            @if (combos().length > 0) {
+              <div class="mb-4">
+                <p id="combos-label" class="mb-2 text-sm font-medium text-gr-text">Combos</p>
+                <ul class="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1" aria-labelledby="combos-label">
+                  @for (c of combos(); track c.id) {
+                    <li class="shrink-0 snap-start">
+                      <button
+                        type="button" (click)="addCombo(c)" [title]="comboComponents(c)"
+                        class="flex max-w-60 cursor-pointer flex-col items-start rounded-md border border-gr-border bg-gr-surface px-3 py-2 text-left transition hover:border-gr-primary-mid hover:bg-gr-primary-lite/30"
+                      >
+                        <span class="w-full truncate text-sm font-medium text-gr-text">{{ c.name }}</span>
+                        <span class="text-sm font-semibold text-gr-success tabular-nums">{{ c.comboPrice | money }}</span>
+                      </button>
+                    </li>
+                  }
+                </ul>
+              </div>
+            }
+
             <input
-              type="text" placeholder="Buscar producto..."
-              [value]="productSearch()" (input)="productSearch.set($any($event.target).value)"
+              type="text" placeholder="Buscar producto..." aria-label="Buscar producto"
+              [value]="productSearch()" (input)="productSearch.set($any($event.target).value)" (keydown.enter)="onProductSearchEnter($event)"
               class="mb-4 w-full rounded-sm border border-gr-border bg-gr-surface px-4 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
             >
 
@@ -159,7 +179,9 @@
             } @else {
               <div class="space-y-2 overflow-y-auto pr-1 lg:h-[calc(100dvh-24.5rem)] lg:min-h-64 max-h-[60vh] lg:max-h-none">
                 @for (p of filteredProducts(); track p.id) {
-                  <div class="flex items-center gap-3 rounded-md border border-gr-border-lite px-3 py-2.5 sm:px-4 sm:py-3">
+                  @let presentations = presentationsFor(p);
+                  <div class="rounded-md border border-gr-border-lite" [class.border-gr-primary-mid]="expandedProductId() === p.id">
+                  <div class="flex items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-3">
                     <span class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-gr-bg text-gr-muted sm:flex">
                       <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
@@ -167,13 +189,29 @@
                     </span>
                     <span class="min-w-0 flex-1">
                       <span class="block truncate font-medium text-gr-text">{{ p.name }}</span>
-                      <span class="block truncate text-xs text-gr-sub">Stock: {{ p.currentStock }}<span class="hidden sm:inline"> · {{ p.unitOfMeasureName ?? '—' }}</span></span>
+                      <span class="block truncate text-xs text-gr-sub tabular-nums">
+                        Stock: {{ p.currentStock }}@if (p.stockBreakdown) { · {{ p.stockBreakdown }} }<span class="hidden sm:inline"> · {{ p.unitOfMeasureName ?? '—' }}</span>
+                      </span>
                     </span>
-                    @if (cartQuantity(p.id) === 0) {
+                    @if (presentations.length > 0) {
+                      <!-- Con presentaciones: el botón abre los chips (Unidad · Paquete x6 · …). -->
+                      @if (productCartCount(p) > 0) {
+                        <span class="shrink-0 rounded-full bg-gr-primary-lite px-2 py-0.5 text-xs font-semibold text-gr-primary-dark tabular-nums" [attr.aria-label]="productCartCount(p) + ' en el pedido'">{{ productCartCount(p) }}</span>
+                      }
+                      <button
+                        type="button" (click)="onProductTap(p)"
+                        [attr.aria-expanded]="expandedProductId() === p.id" [attr.aria-controls]="'pres-' + p.id"
+                        class="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 text-sm font-medium transition"
+                        [class]="expandedProductId() === p.id ? 'bg-gr-primary-lite text-gr-primary-dark' : 'bg-gr-primary-dark text-gr-primary-lite hover:brightness-95'"
+                      >
+                        Agregar
+                        <svg class="h-3.5 w-3.5 transition-transform" [class.rotate-180]="expandedProductId() === p.id" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                      </button>
+                    } @else if (cartQuantity(p.id) === 0) {
                       <button
                         type="button" (click)="incrementProduct(p)"
                         class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gr-primary-dark text-gr-primary-lite transition hover:brightness-95"
-                        aria-label="Agregar producto"
+                        [attr.aria-label]="'Agregar ' + p.name"
                       >
                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                           <line x1="12" y1="5" x2="12" y2="19"/>
@@ -191,7 +229,7 @@
                             <line x1="5" y1="12" x2="19" y2="12"/>
                           </svg>
                         </button>
-                        <span class="w-5 text-center font-medium text-gr-text">{{ cartQuantity(p.id) }}</span>
+                        <span class="w-5 text-center font-medium text-gr-text tabular-nums">{{ cartQuantity(p.id) }}</span>
                         <button
                           type="button" (click)="incrementProduct(p)"
                           class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-gr-primary-dark text-gr-primary-lite transition hover:brightness-95"
@@ -204,6 +242,29 @@
                         </button>
                       </div>
                     }
+                  </div>
+                  @if (presentations.length > 0 && expandedProductId() === p.id) {
+                    <!-- Radios nativos con estilo de chip: cada toque (o Espacio) agrega 1 de esa presentación. -->
+                    <fieldset [id]="'pres-' + p.id" class="border-t border-gr-border-lite px-3 py-2.5 sm:px-4">
+                      <legend class="sr-only">Agregar {{ p.name }} por</legend>
+                      <div class="flex flex-wrap gap-2">
+                        @if (p.salePrice != null) {
+                          <label class="pres-chip" [title]="'Unidad · ' + (p.salePrice | money)">
+                            <input type="radio" class="sr-only" [name]="'pres-' + p.id" value="" (click)="incrementProduct(p, null)">
+                            <span class="truncate">Unidad · <span class="tabular-nums">{{ p.salePrice | money }}</span></span>
+                            @if (cartQuantity(p.id, null) > 0) { <span class="pres-chip-count">{{ cartQuantity(p.id, null) }}</span> }
+                          </label>
+                        }
+                        @for (pr of presentations; track pr.id) {
+                          <label class="pres-chip" [title]="pr.name + ' · ' + (pr.salePrice | money)">
+                            <input type="radio" class="sr-only" [name]="'pres-' + p.id" [value]="pr.id" (click)="incrementProduct(p, pr.id)">
+                            <span class="truncate">{{ pr.name }} · <span class="tabular-nums">{{ pr.salePrice | money }}</span></span>
+                            @if (cartQuantity(p.id, pr.id) > 0) { <span class="pres-chip-count">{{ cartQuantity(p.id, pr.id) }}</span> }
+                          </label>
+                        }
+                      </div>
+                    </fieldset>
+                  }
                   </div>
                 }
               </div>
@@ -230,15 +291,17 @@
               @if (itemsArray.length === 0) {
                 <p class="px-5 py-8 text-center text-sm text-gr-sub">Toca <span class="font-semibold text-gr-text">+</span> en un producto para agregarlo.</p>
               } @else {
-                <ul formArrayName="items" class="max-h-[min(22rem,40vh)] divide-y divide-gr-border-lite overflow-y-auto">
-                  @for (item of itemsArray.controls; track $index; let i = $index) {
+                <ul formArrayName="items" class="max-h-[min(26rem,45vh)] divide-y divide-gr-border-lite overflow-y-auto">
+                  @for (item of itemsArray.controls; track item.get('key')!.value; let i = $index) {
+                    @let key = item.get('key')!.value;
                     <li [formGroupName]="i" class="px-5 py-3">
                       <div class="flex items-start justify-between gap-2">
-                        <p class="min-w-0 truncate text-sm font-medium text-gr-text">{{ productFor(item.get('productId')!.value)?.name ?? '—' }}</p>
+                        <p class="min-w-0 truncate text-sm font-medium text-gr-text" [title]="lineName(i)">{{ lineName(i) }}</p>
+                        <span class="ml-auto shrink-0 text-sm font-semibold whitespace-nowrap text-gr-text tabular-nums" [class.opacity-50]="quotePending()">{{ lineTotal(i) | money }}</span>
                         <button
                           type="button" (click)="removeItem(i)"
                           class="-mr-1 shrink-0 cursor-pointer rounded-sm p-1 text-gr-sub transition hover:bg-gr-danger-bg hover:text-gr-danger"
-                          aria-label="Quitar producto"
+                          [attr.aria-label]="'Quitar ' + lineName(i)"
                         >
                           <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <polyline points="3 6 5 6 21 6"/>
@@ -246,27 +309,97 @@
                           </svg>
                         </button>
                       </div>
+
+                      @if (isCombo(i)) {
+                        <!-- Combo: un bloque. Los componentes no se editan uno por uno. -->
+                        <p class="mt-0.5 text-xs text-gr-sub">{{ comboComponents(comboFor(item.get('comboPromotionId')!.value)) }}</p>
+                      }
+                      <p class="mt-0.5 truncate text-xs text-gr-sub tabular-nums" [title]="lineDetail(i)">{{ lineDetail(i) }}</p>
+
+                      @if (linePromotion(i); as promo) {
+                        <p class="mt-1 flex justify-between gap-2 pl-2 text-xs">
+                          <span class="min-w-0 truncate font-medium text-gr-success" [title]="promo.name">{{ promo.name }}</span>
+                          <span class="shrink-0 text-gr-success tabular-nums">{{ -promo.amount | money }}</span>
+                        </p>
+                      }
+                      @if (!isCombo(i) && lineManualDiscount(i) > 0) {
+                        <p class="mt-1 flex items-center justify-between gap-2 pl-2 text-xs">
+                          <span class="text-gr-sub">Descuento</span>
+                          <span class="ml-auto shrink-0 text-gr-sub tabular-nums">{{ -lineManualDiscount(i) | money }}</span>
+                          <button type="button" (click)="removeDiscount(i)" class="shrink-0 cursor-pointer text-gr-primary underline-offset-2 hover:underline">quitar desc.</button>
+                        </p>
+                      }
+
                       <div class="mt-2 flex items-center gap-2">
                         <div class="flex items-center rounded-md border" [class]="exceedsStock(i) ? 'border-gr-danger' : 'border-gr-border'">
-                          <button type="button" (click)="decrementProduct(productFor(item.get('productId')!.value)!)" class="h-8 w-8 cursor-pointer text-gr-sub transition hover:bg-gr-bg" aria-label="Restar uno">−</button>
+                          <button type="button" (click)="decrementLine(i)" class="h-8 w-8 cursor-pointer text-gr-sub transition hover:bg-gr-bg" aria-label="Restar uno">−</button>
                           <input
                             type="number" step="any" formControlName="quantity" aria-label="Cantidad"
                             class="h-8 w-11 border-x border-gr-border-lite bg-transparent text-center text-sm text-gr-text tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                           >
-                          <button type="button" (click)="incrementProduct(productFor(item.get('productId')!.value)!)" class="h-8 w-8 cursor-pointer text-gr-sub transition hover:bg-gr-bg" aria-label="Sumar uno">+</button>
+                          <button type="button" (click)="incrementLine(i)" class="h-8 w-8 cursor-pointer text-gr-sub transition hover:bg-gr-bg" aria-label="Sumar uno">+</button>
                         </div>
-                        <span class="text-sm text-gr-sub">×</span>
-                        <div class="relative w-24">
-                          <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-xs text-gr-sub">Bs</span>
-                          <input
-                            type="number" step="any" formControlName="unitPrice" aria-label="Precio unitario"
-                            class="h-8 w-full rounded-md border border-gr-border bg-gr-surface pr-2 pl-8 text-sm text-gr-text tabular-nums transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                        @if (!isCombo(i)) {
+                          @if (isAdmin() || lineNeedsPrice(i)) {
+                            <!-- Precio manual: Admin siempre; Ventas solo si el producto no tiene precio de venta (FR-034). -->
+                            <span class="text-sm text-gr-sub">×</span>
+                            <div class="relative w-24">
+                              <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-xs text-gr-sub">Bs</span>
+                              <input
+                                type="number" step="any" formControlName="unitPrice" aria-label="Precio unitario" (input)="onUnitPriceInput(i)"
+                                class="h-8 w-full rounded-md border border-gr-border bg-gr-surface pr-2 pl-8 text-sm text-gr-text tabular-nums transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                              >
+                            </div>
+                          }
+                          <button
+                            type="button" (click)="openDiscountEditor(i)"
+                            [attr.aria-expanded]="discountEditorKey() === key" [attr.aria-controls]="'disc-' + key"
+                            class="ml-auto cursor-pointer text-xs font-medium text-gr-primary underline-offset-2 hover:underline"
                           >
-                        </div>
-                        <span class="ml-auto text-sm font-semibold whitespace-nowrap text-gr-text tabular-nums">Bs {{ lineTotal(i).toFixed(2) }}</span>
+                            Descuento
+                          </button>
+                        }
                       </div>
-                      @if (exceedsStock(i)) {
-                        <p class="mt-1.5 text-xs text-gr-danger">Solo hay {{ productFor(item.get('productId')!.value)?.currentStock }} en stock.</p>
+
+                      @if (discountEditorKey() === key) {
+                        <div [id]="'disc-' + key" class="mt-2 rounded-md border border-gr-border bg-gr-bg p-2.5">
+                          <div class="flex items-center gap-2">
+                            <div class="flex shrink-0 rounded-md border border-gr-border bg-gr-surface p-0.5" role="radiogroup" aria-label="Tipo de descuento">
+                              <label class="cursor-pointer rounded px-2.5 py-1 text-xs font-medium has-checked:bg-gr-primary-dark has-checked:text-gr-primary-lite has-focus-visible:outline-2 has-focus-visible:outline-gr-primary">
+                                <input type="radio" class="sr-only" [name]="'disc-kind-' + key" [checked]="discountDraftKind() === 'Percent'" (change)="setDiscountDraftKind('Percent')"> %
+                              </label>
+                              <label class="cursor-pointer rounded px-2.5 py-1 text-xs font-medium has-checked:bg-gr-primary-dark has-checked:text-gr-primary-lite has-focus-visible:outline-2 has-focus-visible:outline-gr-primary">
+                                <input type="radio" class="sr-only" [name]="'disc-kind-' + key" [checked]="discountDraftKind() === 'Amount'" (change)="setDiscountDraftKind('Amount')"> Bs
+                              </label>
+                            </div>
+                            <input
+                              type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done"
+                              [attr.aria-label]="discountDraftKind() === 'Percent' ? 'Descuento en porcentaje' : 'Descuento en bolivianos'"
+                              [attr.aria-invalid]="discountDraftError() ? 'true' : null" [attr.aria-describedby]="'disc-err-' + key"
+                              [value]="discountDraftValue()" (input)="onDiscountDraftInput($event)" (keydown.enter)="$event.preventDefault(); applyDiscount(i)"
+                              [placeholder]="discountDraftKind() === 'Percent' ? '5' : '2,50'"
+                              class="h-8 min-w-0 flex-1 rounded-md border bg-gr-surface px-2.5 text-right text-sm text-gr-text tabular-nums focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                              [class]="discountDraftError() ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+                            >
+                            <button type="button" (click)="applyDiscount(i)" class="h-8 shrink-0 cursor-pointer rounded-md bg-gr-primary-dark px-3 text-xs font-semibold text-gr-primary-lite transition hover:bg-gr-primary">Aplicar</button>
+                          </div>
+                          <p [id]="'disc-err-' + key" class="mt-1.5 text-xs" [class]="discountDraftError() ? 'text-gr-danger' : 'text-gr-sub'" aria-live="polite">
+                            @if (discountDraftError()) {
+                              {{ discountDraftError() }}
+                            } @else if (!isAdmin()) {
+                              Hasta {{ maxManualDiscountPercent() }} % por línea.
+                            }
+                          </p>
+                        </div>
+                      }
+
+                      <!-- Stock en unidades base: "Faltan 2 u." o lo que queda, con su desglose. -->
+                      @if (lineWarning(i); as warning) {
+                        <p class="mt-1.5 text-xs text-gr-danger">{{ warning }}</p>
+                      } @else if (hasPresentationsInLine(i) && stockRemaining(i) != null) {
+                        <p class="mt-1.5 text-xs text-gr-sub tabular-nums">
+                          Quedan {{ stockRemaining(i) }} u.@if (stockRemainingBreakdown(i); as bd) { ({{ bd }}) }
+                        </p>
                       }
                     </li>
                   }
@@ -276,10 +409,13 @@
               <div class="space-y-2.5 border-t border-gr-border-lite px-5 py-4 text-sm">
                 <div class="flex justify-between">
                   <span class="text-gr-sub">Subtotal</span>
-                  <span class="text-gr-text tabular-nums">Bs {{ subtotal().toFixed(2) }}</span>
+                  <span class="text-gr-text tabular-nums" [class.opacity-50]="quotePending()">{{ subtotal() | money }}</span>
                 </div>
+                @if (promotionDiscountTotal() > 0) {
+                  <p class="-mt-1 text-right text-xs text-gr-success tabular-nums">Incluye {{ promotionDiscountTotal() | money }} de promociones</p>
+                }
                 <div class="flex items-center justify-between gap-3">
-                  <label for="discount" class="text-gr-sub">Descuento</label>
+                  <label for="discount" class="text-gr-sub">Descuento de la venta</label>
                   <div class="relative w-28">
                     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-xs text-gr-sub">Bs</span>
                     <input
@@ -323,14 +459,22 @@
                 @if (freight() > 0) {
                   <div class="flex justify-between">
                     <span class="text-gr-sub">{{ freightLabel() }}</span>
-                    <span class="text-gr-text tabular-nums">+ Bs {{ freight().toFixed(2) }}</span>
+                    <span class="text-gr-text tabular-nums">+ {{ freight() | money }}</span>
                   </div>
                 }
                 <div class="flex items-center justify-between border-t border-gr-border-lite pt-3.5">
                   <span class="text-base font-semibold text-gr-text">Total</span>
-                  <span class="text-2xl leading-none font-bold text-gr-text tabular-nums">Bs {{ total().toFixed(2) }}</span>
+                  <!-- Mientras se recalcula, el total anterior queda atenuado (sin spinner ni salto). -->
+                  <span class="text-2xl leading-none font-bold text-gr-text tabular-nums transition-opacity duration-150" [class.opacity-50]="quotePending()" [attr.aria-busy]="quotePending()">{{ total() | money }}</span>
                 </div>
               </div>
+
+              @if (quoteError()) {
+                <div class="mx-5 mb-4 flex items-start justify-between gap-3 rounded-md bg-gr-danger-bg px-3.5 py-2.5 text-xs text-gr-danger" role="alert">
+                  <span>{{ quoteError() }}</span>
+                  <button type="button" (click)="retryQuote()" class="shrink-0 cursor-pointer font-semibold underline-offset-2 hover:underline">Reintentar</button>
+                </div>
+              }
 
               @if (hasStockIssue()) {
                 <p class="mx-5 mb-4 rounded-md bg-gr-warning-bg px-3.5 py-2.5 text-xs text-gr-warning">
@@ -484,7 +628,7 @@
           <button type="button" (click)="back()" class="cursor-pointer px-1 py-2 text-sm font-medium text-gr-sub">Volver</button>
           <div class="ml-auto text-right leading-tight">
             <p class="text-xs text-gr-sub">{{ itemsArray.length }} {{ itemsArray.length === 1 ? 'producto' : 'productos' }}</p>
-            <p class="font-bold text-gr-text tabular-nums">Bs {{ total().toFixed(2) }}</p>
+            <p class="font-bold text-gr-text tabular-nums transition-opacity" [class.opacity-50]="quotePending()">{{ total() | money }}</p>
           </div>
           <button
             type="button" (click)="review()" [disabled]="itemsArray.length === 0"
@@ -511,22 +655,36 @@
                   <span class="block text-xs text-gr-muted">
                     {{ customer.city ?? '—' }}
                     @if (customer.taxId) { · NIT {{ customer.taxId }} }
-                    · {{ form.controls.date.value }}
+                    @if (isDirectSale()) {
+                      · {{ confirmAt() | localDateTime: 'date' }} · {{ confirmAt() | localDateTime: 'time' }}
+                    } @else {
+                      · {{ form.controls.date.value }}
+                    }
                   </span>
                 </span>
               </div>
             }
 
             <div class="divide-y divide-gr-border-lite">
-              @for (item of itemsArray.controls; track $index; let i = $index) {
-                <div class="flex items-center justify-between gap-3 py-3">
+              @for (item of itemsArray.controls; track item.get('key')!.value; let i = $index) {
+                <div class="flex items-start justify-between gap-3 py-3">
                   <div class="min-w-0">
-                    <p class="truncate font-medium text-gr-text">{{ productFor(item.get('productId')!.value)?.name ?? '—' }}</p>
-                    <p class="text-xs text-gr-muted">
-                      {{ item.get('quantity')!.value }} × Bs {{ (item.get('unitPrice')!.value || 0).toFixed(2) }}
-                    </p>
+                    <p class="truncate font-medium text-gr-text" [title]="lineName(i)">{{ lineName(i) }}</p>
+                    @if (isCombo(i)) {
+                      <p class="text-xs text-gr-sub">{{ comboComponents(comboFor(item.get('comboPromotionId')!.value)) }}</p>
+                    }
+                    <p class="text-xs text-gr-sub tabular-nums">{{ lineDetail(i) }}</p>
+                    @if (linePromotion(i); as promo) {
+                      <p class="text-xs"><span class="font-medium text-gr-success">{{ promo.name }}</span> <span class="text-gr-success tabular-nums">{{ -promo.amount | money }}</span></p>
+                    }
+                    @if (!isCombo(i) && lineManualDiscount(i) > 0) {
+                      <p class="text-xs text-gr-sub">Descuento <span class="tabular-nums">{{ -lineManualDiscount(i) | money }}</span></p>
+                    }
+                    @if (lineWarning(i); as warning) {
+                      <p class="text-xs text-gr-danger">{{ warning }}</p>
+                    }
                   </div>
-                  <p class="shrink-0 font-medium text-gr-text">Bs {{ lineTotal(i).toFixed(2) }}</p>
+                  <p class="shrink-0 font-medium text-gr-text tabular-nums" [class.opacity-50]="quotePending()">{{ lineTotal(i) | money }}</p>
                 </div>
               }
             </div>
@@ -534,25 +692,25 @@
             <div class="mt-3 space-y-1.5 border-t border-gr-border-lite pt-3 text-sm">
               <div class="flex justify-between">
                 <span class="text-gr-sub">Subtotal productos</span>
-                <span class="text-gr-text">Bs {{ subtotal().toFixed(2) }}</span>
+                <span class="text-gr-text tabular-nums">{{ subtotal() | money }}</span>
               </div>
               @if ((form.controls.discount.value || 0) > 0) {
                 <div class="flex justify-between">
                   <span class="text-gr-sub">Descuento</span>
-                  <span class="text-gr-text">− Bs {{ (form.controls.discount.value || 0).toFixed(2) }}</span>
+                  <span class="text-gr-text tabular-nums">{{ -(form.controls.discount.value || 0) | money }}</span>
                 </div>
               }
               @if (freight() > 0) {
                 <div class="flex justify-between">
                   <span class="text-gr-sub">{{ freightLabel() }}</span>
-                  <span class="text-gr-text">+ Bs {{ freight().toFixed(2) }}</span>
+                  <span class="text-gr-text tabular-nums">+ {{ freight() | money }}</span>
                 </div>
               }
             </div>
 
             <div class="mt-3 flex justify-between border-t border-gr-border-lite pt-3">
               <span class="text-lg font-semibold text-gr-text">Total</span>
-              <span class="text-lg font-bold text-gr-text">Bs {{ total().toFixed(2) }}</span>
+              <span class="text-lg font-bold text-gr-text tabular-nums" [class.opacity-50]="quotePending()">{{ total() | money }}</span>
             </div>
 
             @if (showPayment()) {
@@ -582,7 +740,7 @@
 
                 <div class="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Cuánto pagó">
                   @for (opt of [
-                    { v: 'full', t: 'Pagó todo', d: 'Bs ' + total().toFixed(2) },
+                    { v: 'full', t: 'Pagó todo', d: (total() | money) },
                     { v: 'partial', t: 'Pagó una parte', d: 'El resto queda por cobrar' },
                     { v: 'credit', t: 'Queda debiendo', d: 'Fiado: paga después' }
                   ]; track opt.v) {
@@ -607,14 +765,20 @@
                       >
                     </div>
                     <p class="pb-2.5 text-sm text-gr-sub">
-                      Queda debiendo <span class="font-semibold text-gr-warning tabular-nums">Bs {{ (total() - paidNow()).toFixed(2) }}</span>
+                      Queda debiendo <span class="font-semibold text-gr-warning tabular-nums">{{ (total() - paidNow()) | money }}</span>
                     </p>
                   </div>
                 }
                 @if (payMode() === 'credit') {
                   <p class="mt-3 text-sm text-gr-sub">
-                    Los <span class="font-semibold text-gr-warning tabular-nums">Bs {{ total().toFixed(2) }}</span> quedan en <span class="font-medium text-gr-text">Caja → Por cobrar</span>, a nombre de {{ selectedCustomer()?.name ?? 'este cliente' }}.
+                    Los <span class="font-semibold text-gr-warning tabular-nums">{{ total() | money }}</span> quedan en <span class="font-medium text-gr-text">Caja → Por cobrar</span>, a nombre de {{ selectedCustomer()?.name ?? 'este cliente' }}.
                   </p>
+                }
+                @if (payMode() !== 'credit') {
+                  <label class="mt-4 flex w-fit cursor-pointer items-center gap-2 text-sm text-gr-sub">
+                    <input type="checkbox" class="h-4 w-4 cursor-pointer accent-gr-primary-dark" [checked]="autoPrintTicket()" (change)="setAutoPrint($any($event.target).checked)">
+                    Imprimir el ticket siempre al cobrar <span class="text-xs text-gr-muted">(en este equipo)</span>
+                  </label>
                 }
               </div>
             }
@@ -654,6 +818,19 @@
             }
           </div>
 
+          @if (needsCashToCharge()) {
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-gr-warning/20 bg-gr-warning-bg px-4 py-3 text-sm text-gr-warning" role="status">
+              <span>Para cobrar, abre tu caja. Si la venta queda a crédito, puedes guardarla sin caja.</span>
+              <button type="button" (click)="openCashDialog()" class="shrink-0 cursor-pointer rounded-md bg-gr-primary-dark px-3.5 py-2 text-sm font-semibold text-gr-primary-lite transition hover:bg-gr-primary">Abrir caja</button>
+            </div>
+          }
+          @if (quoteError()) {
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger" role="alert">
+              <span>{{ quoteError() }}</span>
+              <button type="button" (click)="retryQuote()" class="shrink-0 cursor-pointer font-semibold underline-offset-2 hover:underline">Reintentar</button>
+            </div>
+          }
+
           @if (hasStockIssue()) {
             <div class="flex items-start gap-2 rounded-sm border border-gr-warning/20 bg-gr-warning-bg px-4 py-3 text-sm text-gr-warning">
               <svg class="mt-0.5 h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -674,11 +851,20 @@
           </button>
           <p class="ml-auto text-right leading-tight">
             <span class="block text-xs text-gr-sub">Total</span>
-            <span class="font-bold whitespace-nowrap text-gr-text tabular-nums">Bs {{ total().toFixed(2) }}</span>
+            <span class="font-bold whitespace-nowrap text-gr-text tabular-nums transition-opacity" [class.opacity-50]="quotePending()">{{ total() | money }}</span>
           </p>
+          @if (needsCashToCharge()) {
+            <!-- Sin caja abierta no se cobra; el carrito se conserva. A crédito sí se puede guardar. -->
+            <button
+              type="button" (click)="openCashDialog()"
+              class="flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-gr-primary-dark px-4 py-2.5 text-sm font-semibold whitespace-nowrap text-gr-primary-lite transition hover:brightness-95 sm:px-5 sm:text-base"
+            >
+              Abrir caja
+            </button>
+          } @else {
           <button
             type="submit"
-            [disabled]="submitting()"
+            [disabled]="submitting() || quoteBlocksConfirm()"
             class="flex shrink-0 items-center gap-2 rounded-md bg-gr-primary-dark px-4 py-2.5 text-sm font-semibold whitespace-nowrap sm:px-5 sm:text-base text-gr-primary-lite transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
           >
             @if (submitting()) {
@@ -691,6 +877,7 @@
               {{ submitLabel() }}
             }
           </button>
+          }
         </div>
       }
     </form>
@@ -713,3 +900,6 @@
 @if (showCustomerModal()) {
   <app-customer-form-modal [allowPickExisting]="true" [initialName]="newCustomerName()" (close)="closeCustomerModal()" (saved)="onCustomerCreated($event)" (picked)="onCustomerPicked($event)" />
 }
+
+<!-- 002: abrir caja sin salir del punto de venta (el carrito no se pierde). -->
+<app-open-cash-dialog />

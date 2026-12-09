@@ -1,15 +1,47 @@
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, signal, viewChild } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { DatePipe } from '@angular/common';
 import { DataTable, DataTableColumn } from '../../../shared/data-table/data-table';
 import { PaymentsService } from '../../../core/services/payments';
 import { Payment, PaymentSourceType, PaymentSourceTypeValue, PaymentStatus } from '../../../core/models/payment.model';
 import { AuthService } from '../../../core/services/auth';
+import { CompanyContextService } from '../../../core/services/company-context';
+import { LocalDateTimePipe } from '../../../shared/pipes/local-date-time.pipe';
+import { LocalDateTimeFormat } from '../../../shared/date-time';
+import { localToday } from '../../../shared/local-date';
 
 type StatusFilter = 'all' | PaymentStatus;
 type SourceFilter = 'all' | PaymentSourceTypeValue;
 const STATUS_VALUES: PaymentStatus[] = ['Pending', 'Paid', 'Failed', 'Refunded', 'Cancelled'];
 const SOURCE_VALUES: PaymentSourceTypeValue[] = Object.values(PaymentSourceType);
+
+type Period = 'today' | 'yesterday' | 'week' | 'month' | 'all';
+const PERIOD_VALUES: Period[] = ['today', 'yesterday', 'week', 'month', 'all'];
+
+// "Hoy" es el día de la empresa, no el del navegador ni el UTC.
+const PERIOD_OPTIONS: { value: Period; label: string; empty: string }[] = [
+  { value: 'today', label: 'Hoy', empty: 'No hay pagos hoy.' },
+  { value: 'yesterday', label: 'Ayer', empty: 'No hubo pagos ayer.' },
+  { value: 'week', label: 'Últimos 7 días', empty: 'No hay pagos en los últimos 7 días.' },
+  { value: 'month', label: 'Este mes', empty: 'No hay pagos este mes.' },
+  { value: 'all', label: 'Todo', empty: 'No hay pagos registrados todavía.' },
+];
+
+// Aritmética sobre "YYYY-MM-DD" sin pasar por la zona del navegador.
+function shiftDays(key: string, days: number): string {
+  const [y, m, d] = key.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + days));
+  return date.toISOString().slice(0, 10);
+}
+
+function periodRange(period: Period, today: string): { dateFrom?: string; dateTo?: string } {
+  switch (period) {
+    case 'today': return { dateFrom: today, dateTo: today };
+    case 'yesterday': { const y = shiftDays(today, -1); return { dateFrom: y, dateTo: y }; }
+    case 'week': return { dateFrom: shiftDays(today, -6), dateTo: today };
+    case 'month': return { dateFrom: `${today.slice(0, 8)}01`, dateTo: today };
+    default: return {};
+  }
+}
 
 const STATUS_LABELS: Record<PaymentStatus, string> = {
   Pending: 'Pendiente',
@@ -35,7 +67,7 @@ const SOURCE_LABELS: Record<string, string> = {
 
 @Component({
   selector: 'app-payments-list',
-  imports: [DataTable, RouterLink, DatePipe],
+  imports: [DataTable, RouterLink, LocalDateTimePipe],
   templateUrl: './payments-list.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -43,6 +75,7 @@ export class PaymentsList {
   private paymentsService = inject(PaymentsService);
   private auth = inject(AuthService);
   private route = inject(ActivatedRoute);
+  private companyContext = inject(CompanyContextService);
 
   paymentSourceType = PaymentSourceType;
 
@@ -58,6 +91,13 @@ export class PaymentsList {
   errorMessage = signal<string | null>(null);
   statusFilter = signal<StatusFilter>('all');
   sourceFilter = signal<SourceFilter>('all');
+  period = signal<Period>('today');
+
+  periodOptions = PERIOD_OPTIONS;
+  emptyMessage = computed(() => PERIOD_OPTIONS.find(o => o.value === this.period())!.empty);
+  // En "Hoy" y "Ayer" la fecha se repite en cada fila: basta la hora.
+  dateFormat = computed<LocalDateTimeFormat>(() =>
+    this.period() === 'today' || this.period() === 'yesterday' ? 'time' : 'short');
 
   statusLabel = (status: string) => STATUS_LABELS[status as PaymentStatus] ?? status;
   statusBadgeClass = (status: string) =>
@@ -71,7 +111,7 @@ export class PaymentsList {
   private actionsTpl = viewChild.required<TemplateRef<{ $implicit: Payment }>>('actionsTpl');
 
   columns = computed<DataTableColumn<Payment>[]>(() => [
-    { key: 'createdAt', label: 'Fecha', cellTemplate: this.dateTpl() },
+    { key: 'createdAt', label: this.dateFormat() === 'time' ? 'Hora' : 'Fecha', cellTemplate: this.dateTpl() },
     { key: 'sourceLabel', label: 'Origen', cellTemplate: this.sourceTpl() },
     { key: 'amount', label: 'Monto', cellTemplate: this.amountTpl() },
     { key: 'paymentMethodName', label: 'Método' },
@@ -90,6 +130,15 @@ export class PaymentsList {
       this.sourceFilter.set(sourceParam);
     }
 
+    // Abre en "Hoy". Si llega desde otro lado con un filtro (ej. "pendientes" del inicio),
+    // se muestran todos: un pendiente de la semana pasada sigue siendo pendiente.
+    const periodParam = this.route.snapshot.queryParamMap.get('period') as Period | null;
+    if (periodParam && PERIOD_VALUES.includes(periodParam)) {
+      this.period.set(periodParam);
+    } else if (statusParam || sourceParam) {
+      this.period.set('all');
+    }
+
     this.load();
   }
 
@@ -102,7 +151,9 @@ export class PaymentsList {
     const sourceFilter = this.sourceFilter();
     const sourceType = sourceFilter === 'all' ? undefined : sourceFilter;
 
-    this.paymentsService.list(this.page(), this.pageSize(), { status, sourceType }).subscribe({
+    const range = periodRange(this.period(), localToday(this.companyContext.timeZone()));
+
+    this.paymentsService.list(this.page(), this.pageSize(), { status, sourceType, ...range }).subscribe({
       next: result => {
         this.payments.set(result.items);
         this.totalCount.set(result.totalCount);
@@ -123,6 +174,12 @@ export class PaymentsList {
 
   setSourceFilter(filter: SourceFilter) {
     this.sourceFilter.set(filter);
+    this.page.set(1);
+    this.load();
+  }
+
+  setPeriod(period: Period) {
+    this.period.set(period);
     this.page.set(1);
     this.load();
   }

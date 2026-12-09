@@ -13,6 +13,9 @@ export interface SalesOrderPayment {
   qrImageUrl: string | null;
   proofImageUrl: string | null;
   createdAt: string;
+  // 002
+  createdByName?: string | null;
+  cashSessionNumber?: number | null;
 }
 
 export interface ListSalesOrderPaymentsResponse {

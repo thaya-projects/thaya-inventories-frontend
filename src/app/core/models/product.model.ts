@@ -6,6 +6,37 @@ export type ProductType = 'RawMaterial' | 'Finished' | 'Service' | 'Kit' | 'Cons
 // Normal, o NotTracked si el producto no controla stock.
 export type StockStatus = 'OutOfStock' | 'Low' | 'Normal' | 'NotTracked';
 
+// 002 — presentaciones: "Paquete x6", "Caja x12". La unidad base (factor 1) es implícita
+// y usa el precio del producto. El stock se lleva siempre en unidades base.
+export interface ProductPresentation {
+  id: string;
+  productId?: string;
+  sortOrder?: number;
+  name: string;
+  factor: number;
+  // null = no se vende así (solo se compra).
+  salePrice: number | null;
+  barcode: string | null;
+  isDefaultForPurchase: boolean;
+  isActive: boolean;
+}
+
+export interface SavePresentationRequest {
+  name: string;
+  factor: number;
+  salePrice?: number | null;
+  barcode?: string | null;
+  isDefaultForPurchase: boolean;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+// GET /products/lookup?barcode=
+export interface ProductLookupResult {
+  productId: string;
+  presentationId?: string | null;
+}
+
 export interface Product {
   id: string;
   code: string;
@@ -37,6 +68,10 @@ export interface Product {
   primaryImageUrl: string | null;
   // Solo un producto destacado por empresa — marcar uno desmarca al anterior (lo hace el backend).
   isFeatured: boolean;
+  // 002 — vacío si no tiene presentaciones.
+  presentations?: ProductPresentation[];
+  // "4 paq. + 3 u." ya formateado por el backend; null sin presentaciones.
+  stockBreakdown?: string | null;
   createdAt: string;
   updatedAt: string | null;
 }

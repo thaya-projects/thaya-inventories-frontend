@@ -11,10 +11,29 @@
     }
 
     <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
-      <p class="text-gr-sub">{{ o.date | date: 'dd/MM/yyyy' }} — {{ o.customerName }}</p>
-      <span class="rounded-full px-3 py-1 text-xs font-medium" [class]="statusBadgeClass(o)">
-        {{ statusLabel(o) }}
-      </span>
+      <div class="min-w-0">
+        <p class="text-gr-text">{{ o.customerName }}</p>
+        <!-- 002: fecha, hora, vendedor y caja en la zona de la empresa. -->
+        <p class="mt-0.5 text-sm text-gr-sub tabular-nums">
+          {{ (o.soldAt ?? o.createdAt) | localDateTime: 'date' }} · {{ (o.soldAt ?? o.createdAt) | localDateTime: 'time' }}
+          @if (o.salespersonName) { · Vendedor: {{ o.salespersonName }} }
+          @if (o.cashSessionNumber) { · Caja #{{ o.cashSessionNumber }} }
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        @if (o.status !== 'Cancelled') {
+          <button
+            type="button" (click)="printTicket()"
+            class="flex cursor-pointer items-center gap-1.5 rounded-md border border-gr-border px-3 py-1.5 text-sm font-medium text-gr-sub transition hover:bg-gr-bg hover:text-gr-text"
+          >
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>
+            Imprimir ticket
+          </button>
+        }
+        <span class="rounded-full px-3 py-1 text-xs font-medium" [class]="statusBadgeClass(o)">
+          {{ statusLabel(o) }}
+        </span>
+      </div>
     </div>
 
     @if (hasInsufficientStock()) {
@@ -33,26 +52,62 @@
             <tr class="border-b border-gr-border-lite text-xs font-medium tracking-wide text-gr-muted uppercase">
               <th class="py-2 pr-3">Producto</th>
               <th class="py-2 pr-3 text-right">Cantidad</th>
-              <th class="py-2 pr-3 text-right">Precio unit.</th>
+              <th class="py-2 pr-3 text-right">{{ hasDiscounts() ? 'Precio lista' : 'Precio unit.' }}</th>
               <th class="py-2 text-right">Total</th>
             </tr>
           </thead>
           <tbody>
-            @for (item of o.items; track item.id) {
-              <tr class="border-b border-gr-border-lite last:border-b-0">
-                <td class="py-2.5 pr-3 text-gr-text">
-                  <span class="font-medium">{{ item.productCode }}</span> — {{ item.productName }}
-                  @if (o.status === 'Pending' && item.insufficientStock) {
-                    <span class="block text-xs text-gr-danger">No hay stock suficiente para esta cantidad.</span>
-                  }
-                  @if (usesLots() && o.status !== 'Pending' && item.lotOrSerial) {
-                    <span class="block text-xs text-gr-muted">Lote: {{ item.lotOrSerial }}</span>
-                  }
-                </td>
-                <td class="py-2.5 pr-3 text-right text-gr-text">{{ item.quantity }}</td>
-                <td class="py-2.5 pr-3 text-right text-gr-text">{{ item.unitPrice != null ? ('Bs ' + item.unitPrice.toFixed(2)) : '—' }}</td>
-                <td class="py-2.5 text-right font-medium text-gr-text">{{ item.total != null ? ('Bs ' + item.total.toFixed(2)) : '—' }}</td>
-              </tr>
+            @for (row of rows(); track row.key) {
+              @if (row.kind === 'item') {
+                @let item = row.item;
+                <tr class="border-b border-gr-border-lite last:border-b-0">
+                  <td class="py-2.5 pr-3 text-gr-text">
+                    <span class="font-medium">{{ item.productCode }}</span> — {{ item.productName }}
+                    @if (item.presentationName) {
+                      <span class="block text-xs text-gr-sub">{{ item.presentationName }}@if ((item.factor ?? 1) > 1) { · {{ qty(item.baseQuantity ?? item.quantity * (item.factor ?? 1)) }} u. }</span>
+                    }
+                    @if ((item.promotionDiscount ?? 0) > 0) {
+                      <span class="flex justify-between gap-3 text-xs">
+                        <span class="text-gr-success">{{ item.promotionName ?? 'Promoción' }}</span>
+                        <span class="text-gr-sub tabular-nums">{{ -(item.promotionDiscount ?? 0) | money }}</span>
+                      </span>
+                    }
+                    @if ((item.manualDiscount ?? 0) > 0) {
+                      <span class="flex justify-between gap-3 text-xs">
+                        <span class="text-gr-sub">Descuento manual</span>
+                        <span class="text-gr-sub tabular-nums">{{ -(item.manualDiscount ?? 0) | money }}</span>
+                      </span>
+                    }
+                    @if (o.status === 'Pending' && item.insufficientStock) {
+                      <span class="block text-xs text-gr-danger">No hay stock suficiente para esta cantidad.</span>
+                    }
+                    @if (usesLots() && o.status !== 'Pending' && item.lotOrSerial) {
+                      <span class="block text-xs text-gr-muted">Lote: {{ item.lotOrSerial }}</span>
+                    }
+                  </td>
+                  <td class="py-2.5 pr-3 text-right align-top text-gr-text tabular-nums">{{ qty(item.quantity) }}</td>
+                  <td class="py-2.5 pr-3 text-right align-top text-gr-text tabular-nums">{{ (item.listPrice ?? item.unitPrice) | money }}</td>
+                  <td class="py-2.5 text-right align-top font-medium text-gr-text tabular-nums">{{ item.total | money }}</td>
+                </tr>
+              } @else {
+                <!-- Combo: un bloque con su precio; los componentes en texto secundario. -->
+                <tr class="border-b border-gr-border-lite last:border-b-0">
+                  <td class="py-2.5 pr-3 text-gr-text">
+                    <span class="font-medium">{{ row.name }}</span>
+                    <span class="ml-1.5 rounded-full bg-gr-success-bg px-2 py-0.5 text-[11px] font-medium text-gr-success">Combo</span>
+                    @for (c of row.items; track c.id) {
+                      <span class="block text-xs text-gr-sub">
+                        {{ qty(c.quantity) }} × {{ c.productName }}@if (c.presentationName) { · {{ c.presentationName }} }
+                        @if (o.status === 'Pending' && c.insufficientStock) { <span class="text-gr-danger"> · sin stock suficiente</span> }
+                        @if (usesLots() && o.status !== 'Pending' && c.lotOrSerial) { <span class="text-gr-muted"> · Lote {{ c.lotOrSerial }}</span> }
+                      </span>
+                    }
+                  </td>
+                  <td class="py-2.5 pr-3 text-right align-top text-gr-text tabular-nums">1</td>
+                  <td class="py-2.5 pr-3 text-right align-top text-gr-sub">—</td>
+                  <td class="py-2.5 text-right align-top font-medium text-gr-text tabular-nums">{{ row.total | money }}</td>
+                </tr>
+              }
             }
           </tbody>
         </table>
@@ -62,19 +117,19 @@
         <dl class="w-56 space-y-1.5 text-sm">
           <div class="flex justify-between">
             <dt class="text-gr-sub">Subtotal</dt>
-            <dd class="text-gr-text">{{ o.subtotal != null ? ('Bs ' + o.subtotal.toFixed(2)) : '—' }}</dd>
+            <dd class="text-gr-text tabular-nums">{{ o.subtotal | money }}</dd>
           </div>
           <div class="flex justify-between">
             <dt class="text-gr-sub">Descuento</dt>
-            <dd class="text-gr-text">Bs {{ o.discount.toFixed(2) }}</dd>
+            <dd class="text-gr-text tabular-nums">{{ o.discount | money }}</dd>
           </div>
           <div class="flex justify-between">
             <dt class="text-gr-sub">{{ isFactory() ? 'Flete' : 'Entrega' }}</dt>
-            <dd class="text-gr-text">{{ freightLabel(o.freightType) }}@if (o.freightType === 'Included') { · Bs {{ o.freightAmount.toFixed(2) }} }</dd>
+            <dd class="text-gr-text tabular-nums">{{ freightLabel(o.freightType) }}@if (o.freightType === 'Included') { · {{ o.freightAmount | money }} }</dd>
           </div>
           <div class="flex justify-between border-t border-gr-border-lite pt-1.5 font-semibold">
             <dt class="text-gr-text">Total</dt>
-            <dd class="text-gr-text">{{ o.total != null ? ('Bs ' + o.total.toFixed(2)) : '—' }}</dd>
+            <dd class="text-gr-text tabular-nums">{{ o.total | money }}</dd>
           </div>
         </dl>
       </div>
@@ -101,7 +156,7 @@
           <svg class="paid-check h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path pathLength="1" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
           Pagada · {{ paymentMethodsSummary() }}
         </p>
-        <span class="paid-amount font-semibold text-gr-success tabular-nums">Bs {{ totalPaid().toFixed(2) }}</span>
+        <span class="paid-amount font-semibold text-gr-success tabular-nums">{{ totalPaid() | money }}</span>
       </div>
     } @else {
       <div class="mb-6 rounded-lg border border-gr-border bg-gr-surface">
@@ -132,16 +187,16 @@
             <dl class="grid grid-cols-3 gap-2 text-xs sm:gap-3 sm:text-sm">
               <div>
                 <dt class="text-gr-sub">Total venta</dt>
-                <dd class="mt-0.5 whitespace-nowrap text-sm font-semibold text-gr-text tabular-nums sm:text-base">Bs {{ o.total.toFixed(2) }}</dd>
+                <dd class="mt-0.5 whitespace-nowrap text-sm font-semibold text-gr-text tabular-nums sm:text-base">{{ o.total | money }}</dd>
               </div>
               <div>
                 <dt class="text-gr-sub">Cobrado</dt>
-                <dd class="mt-0.5 whitespace-nowrap text-sm font-semibold text-gr-success tabular-nums sm:text-base">Bs {{ totalPaid().toFixed(2) }}</dd>
+                <dd class="mt-0.5 whitespace-nowrap text-sm font-semibold text-gr-success tabular-nums sm:text-base">{{ totalPaid() | money }}</dd>
               </div>
               <div>
                 <dt class="text-gr-sub">Falta cobrar</dt>
                 <dd class="mt-0.5 whitespace-nowrap text-sm font-semibold tabular-nums sm:text-base" [class]="(balanceDue() ?? 0) > 0 ? 'text-gr-warning' : 'text-gr-success'">
-                  Bs {{ (balanceDue() ?? 0).toFixed(2) }}
+                  {{ (balanceDue() ?? 0) | money }}
                 </dd>
               </div>
             </dl>
@@ -165,9 +220,9 @@
                 <li class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
                   <div class="min-w-0">
                     <p class="font-medium text-gr-text">{{ payMethodLabel(p.paymentMethodId, p.paymentMethodName) }}</p>
-                    <p class="truncate text-xs text-gr-sub">{{ p.createdAt | date: 'dd/MM/yyyy HH:mm' }}@if (p.notes) { · {{ p.notes }} }</p>
+                    <p class="truncate text-xs text-gr-sub tabular-nums">{{ p.createdAt | localDateTime }}@if (p.createdByName) { · {{ p.createdByName }} }@if (p.cashSessionNumber) { · Caja #{{ p.cashSessionNumber }} }@if (p.notes) { · {{ p.notes }} }</p>
                   </div>
-                  <span class="shrink-0 font-semibold text-gr-success tabular-nums">+ Bs {{ p.amount.toFixed(2) }}</span>
+                  <span class="shrink-0 font-semibold text-gr-success tabular-nums">+ {{ p.amount | money }}</span>
                 </li>
               }
             </ul>
@@ -211,9 +266,16 @@
   <app-modal title="Registrar cobro" (close)="closePaymentModal()">
     <form [formGroup]="paymentForm" (ngSubmit)="submitPayment()" class="space-y-4">
       @if (paymentErrorMessage()) {
-        <div class="rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger">
-          {{ paymentErrorMessage() }}
-        </div>
+        @if (needsCashSession()) {
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-gr-warning/20 bg-gr-warning-bg px-4 py-3 text-sm text-gr-warning">
+            <span>{{ paymentErrorMessage() }}</span>
+            <button type="button" (click)="openCashDialog()" class="cursor-pointer rounded-md bg-gr-primary-dark px-3.5 py-1.5 text-sm font-semibold text-gr-primary-lite transition hover:bg-gr-primary">Abrir caja</button>
+          </div>
+        } @else {
+          <div class="rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger">
+            {{ paymentErrorMessage() }}
+          </div>
+        }
       }
 
       <div>
@@ -234,7 +296,7 @@
 
       @if (balanceDue(); as due) {
         <p class="rounded-md bg-gr-bg px-4 py-3 text-sm text-gr-sub">
-          Falta cobrar <span class="font-semibold text-gr-text tabular-nums">Bs {{ due.toFixed(2) }}</span> de esta venta.
+          Falta cobrar <span class="font-semibold text-gr-text tabular-nums">{{ due | money }}</span> de esta venta.
         </p>
       }
 
@@ -323,3 +385,9 @@
     (confirmed)="runConfirmedAction()"
   />
 }
+
+<!-- 002: ticket de 80 mm (oculto en pantalla) y apertura de caja desde el cobro. -->
+@if (order(); as o) {
+  <app-sale-ticket [order]="o" [payments]="payments()" />
+}
+<app-open-cash-dialog (opened)="onCashOpened()" />

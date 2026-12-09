@@ -14,8 +14,29 @@
 <app-sales-tabs active="sales" />
 
 @if (selectedOrderId(); as orderId) {
-  <app-sales-order-detail-modal [orderId]="orderId" (close)="closeDetail()" (updated)="onOrderUpdated($event)" />
+  <app-sales-order-detail-modal [orderId]="orderId" [autoPrint]="autoPrintTicket()" (close)="closeDetail()" (updated)="onOrderUpdated($event)" />
 }
+
+<search class="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+  <div class="w-full sm:w-80">
+    <label for="sales-date-range" class="mb-1.5 block text-sm font-medium text-gr-text">Fechas</label>
+    <app-date-range-field inputId="sales-date-range" [from]="dateFrom" [to]="dateTo" placeholder="Todas las fechas" />
+  </div>
+  @if (isAdmin()) {
+    <div class="w-full sm:w-56">
+      <label for="sales-salesperson" class="mb-1.5 block text-sm font-medium text-gr-text">Vendedor</label>
+      <select
+        id="sales-salesperson" [value]="salespersonId()" (change)="setSalesperson($any($event.target).value)"
+        class="w-full rounded-md border border-gr-border bg-gr-surface px-3 py-2 text-sm text-gr-text transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+      >
+        <option value="">Todos</option>
+        @for (u of salespeople(); track u.id) {
+          <option [value]="u.id">{{ u.fullName }}</option>
+        }
+      </select>
+    </div>
+  }
+</search>
 
 <div class="mb-6 flex flex-wrap gap-2">
   <button
@@ -80,7 +101,14 @@
 }
 
 <ng-template #dateTpl let-o>
-  {{ o.date | date: 'dd/MM/yyyy' }}
+  <!-- Ventas antiguas sin soldAt: su hora de registro (createdAt). -->
+  <span class="whitespace-nowrap tabular-nums">
+    {{ (o.soldAt ?? o.createdAt) | localDateTime: 'date' }}
+    <span class="text-gr-sub">{{ (o.soldAt ?? o.createdAt) | localDateTime: 'time' }}</span>
+  </span>
+  @if (isAdmin() && o.salespersonName) {
+    <span class="block truncate text-xs text-gr-sub">{{ o.salespersonName }}</span>
+  }
 </ng-template>
 
 <ng-template #customerTpl let-o>
@@ -119,7 +147,7 @@
 </ng-template>
 
 <ng-template #totalTpl let-o>
-  {{ o.total != null ? ('Bs ' + o.total.toFixed(2)) : '—' }}
+  <span class="whitespace-nowrap tabular-nums">{{ o.total | money }}</span>
 </ng-template>
 
 <ng-template #statusTpl let-o>

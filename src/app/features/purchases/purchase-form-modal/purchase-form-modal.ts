@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { localToday } from '../../../shared/local-date';
 import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
@@ -19,7 +20,9 @@ import { LotsService } from '../../../core/services/lots';
 import { SuppliersService } from '../../../core/services/suppliers';
 import { WarehousesService } from '../../../core/services/warehouses';
 import { CompanyContextService } from '../../../core/services/company-context';
-import { Product } from '../../../core/models/product.model';
+import { Product, ProductPresentation } from '../../../core/models/product.model';
+import { activePresentations, formatQuantity, presentationShortName } from '../../../shared/presentation';
+import { MoneyPipe } from '../../../shared/pipes/money.pipe';
 import { Supplier } from '../../../core/models/supplier.model';
 import { Warehouse } from '../../../core/models/warehouse.model';
 import { LastPurchaseCost, LastPurchaseCostItem, Purchase, SavePurchaseRequest } from '../../../core/models/purchase.model';
@@ -45,6 +48,7 @@ interface ItemSeed {
   quantity: number;
   unitCost: number;
   lotOrSerial?: string | null;
+  presentationId?: string | null;
 }
 
 // Shape real de itemsArray.getRawValue() — newItemGroup() más abajo define
@@ -56,11 +60,13 @@ interface ItemFormValue {
   quantity: number;
   unitCost: number;
   lotOrSerial: string;
+  // '' = unidad base.
+  presentationId: string;
 }
 
 @Component({
   selector: 'app-purchase-form-modal',
-  imports: [ReactiveFormsModule, Modal, LotCodeField, DatePipe, ProductPicker],
+  imports: [ReactiveFormsModule, Modal, LotCodeField, DatePipe, ProductPicker, MoneyPipe],
   templateUrl: './purchase-form-modal.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -90,7 +96,7 @@ export class PurchaseFormModal implements OnInit {
   usesMultiWarehouse = computed(() => this.companyContext.company()?.settings.usesMultiWarehouse === true);
   usesLots = computed(() => this.companyContext.company()?.settings.usesLots !== false);
 
-  today = new Date().toISOString().slice(0, 10);
+  today = localToday(inject(CompanyContextService).timeZone());
 
   form = this.fb.group({
     date: [this.today, Validators.required],
@@ -238,6 +244,7 @@ export class PurchaseFormModal implements OnInit {
             quantity: item.quantity,
             unitCost: item.unitCost,
             lotOrSerial: item.lotOrSerial,
+            presentationId: item.presentationId ?? null,
           });
         }
 
@@ -259,6 +266,8 @@ export class PurchaseFormModal implements OnInit {
       quantity: [seed?.quantity ?? 1, [Validators.required, Validators.min(0.0001)]],
       unitCost: [seed?.unitCost ?? 0, [Validators.required, Validators.min(0)]],
       lotOrSerial: [seed?.lotOrSerial ?? '', Validators.maxLength(40)],
+      // 002 — en qué se compra: '' = unidad base; si no, la presentación (paquete, caja…).
+      presentationId: [seed?.presentationId ?? ''],
     });
   }
 
@@ -295,6 +304,9 @@ export class PurchaseFormModal implements OnInit {
     const group = this.itemsArray.at(index);
     const product = this.products().find(p => p.id === group.get('productId')!.value);
     group.get('unitOfMeasureId')!.setValue(product?.unitOfMeasureId ?? '');
+    // Si el producto tiene presentaciones, se preselecciona la marcada "Se compra así".
+    const preferred = activePresentations(product).find(p => p.isDefaultForPurchase);
+    group.get('presentationId')!.setValue(preferred?.id ?? '');
     if (product) this.fetchCost(product.id, true, index);
 
     if (this.usesLots() && product) {
@@ -324,7 +336,8 @@ export class PurchaseFormModal implements OnInit {
         if (prefill && index != null) {
           const costCtrl = this.itemsArray.at(index)?.get('unitCost');
           const ref = info.lastFromSupplier ?? info.last;
-          const suggested = ref?.unitCost ?? (info.averageCost > 0 ? info.averageCost : 0);
+          // Las referencias son por unidad base: se llevan a la presentación elegida.
+          const suggested = (ref?.unitCost ?? (info.averageCost > 0 ? info.averageCost : 0)) * this.lineFactor(index);
           if (costCtrl && !Number(costCtrl.value) && suggested > 0) costCtrl.setValue(Math.round(suggested * 100) / 100);
         }
       },
@@ -333,8 +346,45 @@ export class PurchaseFormModal implements OnInit {
     });
   }
 
+  // ── 002: presentaciones ──────────────────────────────────────────────
+  presentationsFor(index: number): ProductPresentation[] {
+    return activePresentations(this.productFor(index));
+  }
+
+  selectedPresentation(index: number): ProductPresentation | null {
+    const id = this.itemsArray.at(index).get('presentationId')!.value as string;
+    return id ? (this.presentationsFor(index).find(p => p.id === id) ?? null) : null;
+  }
+
+  lineFactor(index: number): number {
+    return this.selectedPresentation(index)?.factor ?? 1;
+  }
+
+  // Cambiar de presentación lleva el costo escrito a la nueva (mismo costo por unidad).
+  onPresentationChange(index: number, event: Event) {
+    const group = this.itemsArray.at(index);
+    const before = this.lineFactor(index);
+    group.get('presentationId')!.setValue((event.target as HTMLSelectElement).value);
+    const after = this.lineFactor(index);
+    const cost = Number(group.get('unitCost')!.value) || 0;
+    if (cost > 0 && before !== after) group.get('unitCost')!.setValue(Math.round((cost / before) * after * 100) / 100);
+  }
+
+  // "= Bs 7,50 por unidad · 5 paq. = 30 u." debajo del costo.
+  baseUnitCost(index: number): number {
+    return this.lineCost(index);
+  }
+
+  baseQuantityText(index: number): string | null {
+    const presentation = this.selectedPresentation(index);
+    const qty = Number(this.itemsArray.at(index).get('quantity')!.value) || 0;
+    if (!presentation || qty <= 0) return null;
+    return `${formatQuantity(qty)} ${presentationShortName(presentation.name, qty)} = ${formatQuantity(qty * presentation.factor)} u.`;
+  }
+
+  // Costo por unidad base: las comparaciones (última compra, margen) son siempre por unidad.
   private lineCost(index: number): number {
-    return Number(this.itemsArray.at(index).get('unitCost')!.value) || 0;
+    return (Number(this.itemsArray.at(index).get('unitCost')!.value) || 0) / this.lineFactor(index);
   }
 
   private lineInfo(index: number): LastPurchaseCost | null {
@@ -463,6 +513,7 @@ export class PurchaseFormModal implements OnInit {
         quantity: item.quantity,
         unitCost: item.unitCost,
         lotOrSerial: item.lotOrSerial || null,
+        presentationId: item.presentationId || null,
       })),
     };
 

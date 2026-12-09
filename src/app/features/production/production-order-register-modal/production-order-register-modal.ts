@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, output, signal } from '@angular/core';
+import { CompanyContextService } from '../../../core/services/company-context';
+import { localToday, addMonthsToDateKey } from '../../../shared/local-date';
 import { HttpErrorResponse } from '@angular/common/http';
 import { forkJoin } from 'rxjs';
 import { Modal } from '../../../shared/modal/modal';
@@ -52,7 +54,7 @@ export class ProductionOrderRegisterModal implements OnInit {
   mpProducts = computed(() => this.products().filter(p => p.productType === 'RawMaterial'));
   ptProducts = computed(() => this.products().filter(p => p.productType === 'Finished'));
 
-  today = new Date().toISOString().slice(0, 10);
+  today = localToday(inject(CompanyContextService).timeZone());
 
   // Campos que elige el usuario.
   date = signal(this.today);
@@ -256,9 +258,7 @@ export class ProductionOrderRegisterModal implements OnInit {
 
   private expirationDateFor(product: Product): string | null {
     if (!product.shelfLifeMonths) return null;
-    const base = new Date(`${this.date()}T00:00:00`);
-    base.setMonth(base.getMonth() + product.shelfLifeMonths);
-    return base.toISOString().slice(0, 10);
+    return addMonthsToDateKey(this.date(), product.shelfLifeMonths);
   }
 
   // Regenera el lote (sin botón visible) — se usa como recuperación

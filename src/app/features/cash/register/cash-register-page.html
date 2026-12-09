@@ -1,0 +1,187 @@
+<div class="mx-auto max-w-[35rem]">
+  <div class="mb-6">
+    <h1 class="text-2xl font-bold text-gr-text">Mi caja</h1>
+    @if (session(); as s) {
+      <p class="mt-1 text-gr-sub">
+        <span class="font-semibold text-gr-text">Caja #{{ s.number }}</span> · {{ openedLabel() }}
+      </p>
+    } @else {
+      <p class="mt-1 text-gr-sub">Tu turno: lo que cobraste y el efectivo que debería haber.</p>
+    }
+  </div>
+
+  @if (errorMessage()) {
+    <div class="mb-6 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger" role="alert">
+      {{ errorMessage() }}
+    </div>
+  }
+
+  @if (companyLoaded() && !usesCashRegister()) {
+    <div class="rounded-lg border border-gr-border bg-gr-surface px-6 py-8 text-center">
+      <p class="text-gr-text">Tu empresa no usa caja por usuario.</p>
+      <p class="mt-1 text-sm text-gr-sub">Los cobros se registran sin abrir ni cerrar caja. Un administrador puede activarla en Mi empresa → Ventas y caja.</p>
+    </div>
+  } @else if (loading()) {
+    <p class="text-gr-sub">Cargando…</p>
+  } @else if (session(); as s) {
+    <section class="rounded-lg border border-gr-border bg-gr-surface" aria-labelledby="cash-summary-title">
+      <div class="flex items-center justify-between gap-3 border-b border-gr-border-lite px-5 py-3.5">
+        <h2 id="cash-summary-title" class="font-semibold text-gr-text">Efectivo de la caja</h2>
+        <button
+          type="button" (click)="togglePayments()" [attr.aria-expanded]="showPayments()" aria-controls="cash-payments"
+          class="cursor-pointer text-sm font-medium text-gr-primary underline-offset-4 hover:underline"
+        >
+          {{ showPayments() ? 'Ocultar cobros' : 'Ver cobros' }}
+        </button>
+      </div>
+
+      <table class="w-full text-sm" [class.opacity-60]="summaryLoading()">
+        <tbody>
+          <tr class="border-b border-gr-border-lite">
+            <th scope="row" class="px-5 py-2.5 text-left font-normal text-gr-sub">Efectivo inicial</th>
+            <td class="px-5 py-2.5 text-right text-gr-text tabular-nums">{{ (summary()?.openingAmount ?? s.openingAmount) | money }}</td>
+          </tr>
+          @for (p of paymentRows(); track p.methodId) {
+            <tr class="border-b border-gr-border-lite">
+              <th scope="row" class="px-5 py-2.5 text-left font-normal text-gr-sub">
+                {{ methodLabel(p.methodType, p.methodName) }}
+                <span class="text-gr-muted">({{ p.count }})</span>
+                @if (p.methodType !== 'Cash') { <span class="block text-xs text-gr-muted">No suma al efectivo</span> }
+              </th>
+              <td class="px-5 py-2.5 text-right align-top tabular-nums" [class]="p.methodType === 'Cash' ? 'text-gr-text' : 'text-gr-sub'">
+                {{ p.methodType === 'Cash' ? '+ ' : '' }}{{ p.amount | money }}
+              </td>
+            </tr>
+          } @empty {
+            @if (summary()) {
+              <tr class="border-b border-gr-border-lite">
+                <td colspan="2" class="px-5 py-2.5 text-gr-sub">Todavía no cobraste nada en esta caja.</td>
+              </tr>
+            }
+          }
+          <tr>
+            <th scope="row" class="px-5 py-3.5 text-left text-base font-semibold text-gr-text">Efectivo esperado</th>
+            <td class="px-5 py-3.5 text-right text-xl font-bold text-gr-text tabular-nums">
+              {{ summary() ? (summary()!.expectedCash | money) : '—' }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      @if (summary(); as sum) {
+        @if (sum.salesCount > 0) {
+          <p class="border-t border-gr-border-lite px-5 py-3 text-xs text-gr-sub">
+            {{ sum.salesCount }} {{ sum.salesCount === 1 ? 'venta' : 'ventas' }} por {{ sum.salesTotal | money }}
+            @if (sum.creditSalesTotal > 0) { · a crédito {{ sum.creditSalesTotal | money }} }
+          </p>
+        }
+      }
+
+      @if (showPayments()) {
+        <div id="cash-payments" class="border-t border-gr-border-lite px-5 py-4">
+          @if (paymentsLoading()) {
+            <p class="text-sm text-gr-sub">Cargando cobros…</p>
+          } @else if ((payments() ?? []).length === 0) {
+            <p class="text-sm text-gr-sub">Sin cobros en esta caja.</p>
+          } @else {
+            <ul class="divide-y divide-gr-border-lite">
+              @for (p of payments(); track p.id) {
+                <li class="flex items-center justify-between gap-3 py-2 text-sm">
+                  <div class="min-w-0">
+                    <p class="truncate text-gr-text">
+                      <span class="text-gr-sub tabular-nums">{{ (p.paidAt ?? p.createdAt) | localDateTime: 'time' }}</span>
+                      @if (p.salesOrderNumber != null) { · Venta {{ p.salesOrderNumber }} }
+                      @if (p.customerName) { · {{ p.customerName }} }
+                    </p>
+                    <p class="text-xs text-gr-sub">{{ methodLabel(p.paymentMethodType ?? '', p.paymentMethodName ?? '') }}</p>
+                  </div>
+                  <span class="shrink-0 font-medium text-gr-text tabular-nums">{{ p.amount | money }}</span>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      }
+    </section>
+
+    <div class="mt-5 flex justify-end">
+      <button
+        type="button" (click)="closeCash()" [disabled]="summaryLoading()"
+        class="cursor-pointer rounded-md bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:bg-gr-primary disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        Cerrar caja
+      </button>
+    </div>
+  } @else {
+    @if (justClosed(); as c) {
+      <section class="mb-6 rounded-lg border border-gr-border bg-gr-surface px-5 py-4" aria-labelledby="closed-title">
+        <h2 id="closed-title" class="font-semibold text-gr-text">Caja #{{ c.number }} cerrada</h2>
+        <dl class="mt-3 space-y-1.5 text-sm">
+          <div class="flex justify-between"><dt class="text-gr-sub">Efectivo esperado</dt><dd class="text-gr-text tabular-nums">{{ c.expectedCash | money }}</dd></div>
+          <div class="flex justify-between"><dt class="text-gr-sub">Efectivo contado</dt><dd class="text-gr-text tabular-nums">{{ c.countedCash | money }}</dd></div>
+          @if (closedDifference(); as d) {
+            <div class="flex justify-between border-t border-gr-border-lite pt-2">
+              <dt class="font-semibold text-gr-text">Diferencia</dt>
+              <dd class="text-lg font-bold tabular-nums" [class]="d.textClass">{{ d.label }}</dd>
+            </div>
+          }
+        </dl>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button type="button" (click)="print('ticket80')" [disabled]="reportLoading()"
+            class="cursor-pointer rounded-md border border-gr-border px-4 py-2 text-sm font-semibold text-gr-text transition hover:bg-gr-bg disabled:opacity-60">
+            Imprimir 80 mm
+          </button>
+          <button type="button" (click)="print('a4')" [disabled]="reportLoading()"
+            class="cursor-pointer rounded-md border border-gr-border px-4 py-2 text-sm font-semibold text-gr-text transition hover:bg-gr-bg disabled:opacity-60">
+            Imprimir A4
+          </button>
+        </div>
+        <p class="mt-2 text-xs text-gr-sub">¿Sin ticketera? Imprime en A4 y elige "Guardar como PDF".</p>
+      </section>
+    }
+
+    <div class="rounded-lg border border-gr-border bg-gr-surface px-6 py-10 text-center">
+      <p class="text-gr-text">Abre tu caja para empezar a cobrar</p>
+      <button
+        type="button" (click)="openCash()"
+        class="mt-4 cursor-pointer rounded-md bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:bg-gr-primary"
+      >
+        Abrir caja
+      </button>
+    </div>
+  }
+</div>
+
+@if (!isAdmin() && recentClosings().length) {
+  <section class="mx-auto mt-6 max-w-[35rem]" aria-labelledby="recent-closings-title">
+    <h2 id="recent-closings-title" class="mb-2 text-sm font-medium text-gr-text">Tus últimos cierres</h2>
+    <ul class="divide-y divide-gr-border-lite rounded-lg border border-gr-border bg-gr-surface">
+      @for (c of recentClosings(); track c.id) {
+        <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-sm">
+          <span class="min-w-0">
+            <span class="font-medium text-gr-text">Caja #{{ c.number }}</span>
+            <span class="text-gr-sub"> · {{ c.closedAt | localDateTime }}</span>
+            @if (c.difference != null) {
+              <span class="block text-xs tabular-nums" [class]="c.difference === 0 ? 'text-gr-success' : 'text-gr-warning'">
+                @if (c.difference === 0) { Cuadró } @else { {{ c.difference > 0 ? 'Sobró' : 'Faltó' }} {{ (c.difference < 0 ? -c.difference : c.difference) | money }} }
+              </span>
+            }
+          </span>
+          <span class="flex gap-2">
+            <button type="button" (click)="printClosing(c, 'ticket80')" [disabled]="reportLoading()"
+              class="cursor-pointer rounded-md border border-gr-border px-3 py-1.5 text-xs font-semibold text-gr-text transition hover:bg-gr-bg disabled:opacity-60">80 mm</button>
+            <button type="button" (click)="printClosing(c, 'a4')" [disabled]="reportLoading()"
+              class="cursor-pointer rounded-md border border-gr-border px-3 py-1.5 text-xs font-semibold text-gr-text transition hover:bg-gr-bg disabled:opacity-60">A4</button>
+          </span>
+        </li>
+      }
+    </ul>
+  </section>
+}
+
+<app-open-cash-dialog (opened)="onOpened()" />
+<app-close-cash-dialog (closed)="onClosed($event)" />
+
+@if (report(); as r) {
+  <app-cash-closing-print [report]="r" />
+}

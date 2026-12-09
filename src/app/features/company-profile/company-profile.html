@@ -1,6 +1,6 @@
 <div class="mb-8">
   <h1 class="text-2xl font-bold text-gr-text">Mi empresa</h1>
-  <p class="mt-1 text-gr-sub">Datos, configuración de módulos y tu plan actual.</p>
+  <p class="mt-1 text-gr-sub">Tus datos, cómo vendes y tu plan.</p>
 </div>
 
 @if (loading()) {
@@ -8,213 +8,281 @@
 }
 
 @if (!loading()) {
-  <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-    <!-- Datos de la empresa -->
-    <form [formGroup]="form" (ngSubmit)="saveProfile()" class="rounded-lg border border-gr-border bg-gr-surface p-6 lg:col-span-2">
-      <h2 class="mb-5 text-lg font-semibold text-gr-text">Datos de la empresa</h2>
+  <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div class="min-w-0 space-y-6">
+      <!-- 002: cómo vende la empresa. Todo apagado por defecto; cada empresa activa lo que usa. -->
+      <form [formGroup]="salesSettingsForm" (ngSubmit)="saveSalesSettings()" class="rounded-lg border border-gr-border bg-gr-surface p-6" aria-labelledby="sales-settings-title">
+        <h2 id="sales-settings-title" class="text-lg font-semibold text-gr-text">Cómo vendes</h2>
+        <p class="mt-1 mb-5 text-sm text-gr-sub">Activa solo lo que usa tu negocio. Lo apagado no aparece en ninguna pantalla.</p>
 
-      <div class="mb-6 flex items-center gap-4">
-        @if (company()?.logoUrl) {
-          <img [src]="company()!.logoUrl" alt="Logo" class="h-14 w-14 rounded-sm border border-gr-border object-contain" />
-        } @else {
-          <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-sm border border-dashed border-gr-border text-xs text-gr-muted">
-            Logo
+        <fieldset>
+          <legend class="sr-only">Qué usa tu negocio</legend>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <label class="flex cursor-pointer items-start justify-between gap-4 rounded-md border border-gr-border-lite p-4 transition hover:border-gr-border has-[:checked]:border-gr-primary/60 has-[:checked]:bg-gr-primary-lite/15">
+              <span class="text-sm">
+                <span class="block font-medium text-gr-text">Caja por vendedor</span>
+                <span id="cash-help" class="mt-1 block text-xs leading-relaxed text-gr-sub">Cada vendedor abre su caja con el cambio, cobra y al final del día la cierra contando el efectivo. Sale un reporte para imprimir.</span>
+              </span>
+              <!-- Interruptor: checkbox nativo con role="switch" (teclado, formulario y lector de pantalla gratis) -->
+              <span class="relative mt-0.5 inline-flex h-6 w-11 shrink-0">
+                <input type="checkbox" role="switch" formControlName="usesCashRegister" aria-describedby="cash-help" class="peer absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gr-primary">
+                <span aria-hidden="true" class="pointer-events-none absolute inset-0 rounded-full bg-gr-border transition-colors peer-checked:bg-gr-primary-dark"></span>
+                <span aria-hidden="true" class="pointer-events-none absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-gr-surface shadow-sm transition-transform peer-checked:translate-x-5 motion-reduce:transition-none"></span>
+              </span>
+            </label>
+            <label class="flex cursor-pointer items-start justify-between gap-4 rounded-md border border-gr-border-lite p-4 transition hover:border-gr-border has-[:checked]:border-gr-primary/60 has-[:checked]:bg-gr-primary-lite/15">
+              <span class="text-sm">
+                <span class="block font-medium text-gr-text">Vendo en paquetes o cajas</span>
+                <span id="packs-help" class="mt-1 block text-xs leading-relaxed text-gr-sub">Por ejemplo cerveza suelta, en six pack o en caja. Al crear un producto te deja agregar sus paquetes con su precio.</span>
+              </span>
+              <!-- Interruptor: checkbox nativo con role="switch" (teclado, formulario y lector de pantalla gratis) -->
+              <span class="relative mt-0.5 inline-flex h-6 w-11 shrink-0">
+                <input type="checkbox" role="switch" formControlName="sellsInPacks" aria-describedby="packs-help" class="peer absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gr-primary">
+                <span aria-hidden="true" class="pointer-events-none absolute inset-0 rounded-full bg-gr-border transition-colors peer-checked:bg-gr-primary-dark"></span>
+                <span aria-hidden="true" class="pointer-events-none absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-gr-surface shadow-sm transition-transform peer-checked:translate-x-5 motion-reduce:transition-none"></span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="mt-6 grid grid-cols-1 gap-5 border-t border-gr-border-lite pt-5 sm:grid-cols-2">
+          <div>
+            <label for="company-timezone" class="mb-1.5 block text-sm font-medium text-gr-text">Zona horaria</label>
+            <select id="company-timezone" formControlName="timeZone" aria-describedby="company-timezone-help" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 cursor-pointer">
+              @for (tz of timeZones; track tz) {
+                <option [value]="tz">{{ tz }}</option>
+              }
+            </select>
+            <p id="company-timezone-help" class="mt-1.5 text-xs text-gr-sub">Define qué es "hoy" y la hora que sale en ventas, cierres y tickets.</p>
+          </div>
+
+          <div>
+            <label for="company-max-discount" class="mb-1.5 block text-sm font-medium text-gr-text">Descuento máximo del vendedor</label>
+            <div class="flex w-36 overflow-hidden rounded-md border bg-gr-surface transition focus-within:border-gr-primary focus-within:ring-2 focus-within:ring-gr-primary/30"
+                 [class]="salesSettingsForm.controls.maxManualDiscountPercent.invalid && salesSettingsForm.controls.maxManualDiscountPercent.touched ? 'border-gr-danger' : 'border-gr-border'">
+              <input
+                id="company-max-discount" type="text" inputmode="decimal" autocomplete="off" formControlName="maxManualDiscountPercent"
+                aria-describedby="company-max-discount-help"
+                class="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-right text-gr-text tabular-nums focus:outline-none"
+              >
+              <span class="flex items-center border-l border-gr-border-lite bg-gr-bg px-3 text-sm font-medium text-gr-sub">%</span>
+            </div>
+            <p id="company-max-discount-help" class="mt-1.5 text-xs text-gr-sub">
+              @if (salesSettingsForm.controls.maxManualDiscountPercent.invalid && salesSettingsForm.controls.maxManualDiscountPercent.touched) {
+                <span class="text-gr-danger">Escribe un número entre 0 y 100.</span>
+              } @else {
+                Lo más que puede descontar Ventas por su cuenta. El Admin no tiene límite.
+              }
+            </p>
+          </div>
+        </div>
+
+        <div class="mt-6 flex justify-end border-t border-gr-border-lite pt-5">
+          <button
+            type="submit"
+            [disabled]="savingSalesSettings()"
+            class="cursor-pointer rounded-sm bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {{ savingSalesSettings() ? 'Guardando...' : 'Guardar' }}
+          </button>
+        </div>
+      </form>
+
+      <!-- Datos de la empresa -->
+      <form [formGroup]="form" (ngSubmit)="saveProfile()" class="rounded-lg border border-gr-border bg-gr-surface p-6" aria-labelledby="profile-title">
+        <h2 id="profile-title" class="text-lg font-semibold text-gr-text">Datos de la empresa</h2>
+        <p class="mt-1 mb-5 text-sm text-gr-sub">Salen en tus tickets, reportes y en tu tienda online.</p>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="sm:col-span-2">
+            <label for="company-name" class="mb-1.5 block text-sm font-medium text-gr-text">Nombre</label>
+            <input id="company-name" type="text" formControlName="name" autocomplete="organization" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30" [class.border-gr-danger]="form.controls.name.invalid && form.controls.name.touched" />
+            @if (form.controls.name.invalid && form.controls.name.touched) {
+              <p class="mt-1 text-xs text-gr-danger">El nombre es obligatorio.</p>
+            }
+          </div>
+
+          <div>
+            <label for="company-industry" class="mb-1.5 block text-sm font-medium text-gr-text">Rubro</label>
+            <input id="company-industry" type="text" formControlName="industry" placeholder="Ej. Licorería, ropa deportiva" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30" />
+          </div>
+          <div>
+            <label for="company-taxid" class="mb-1.5 block text-sm font-medium text-gr-text">NIT <span class="font-normal text-gr-sub">(opcional)</span></label>
+            <input id="company-taxid" type="text" formControlName="taxId" inputmode="numeric" autocomplete="off" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 tabular-nums" />
+          </div>
+          <div>
+            <label for="company-phone" class="mb-1.5 block text-sm font-medium text-gr-text">Teléfono</label>
+            <app-phone-field inputId="company-phone" formControlName="phone" [invalid]="form.controls.phone.invalid && form.controls.phone.touched" />
+            @if (form.controls.phone.errors?.['phone'] && form.controls.phone.touched) {
+              <p class="mt-1.5 text-xs text-gr-danger">{{ form.controls.phone.errors?.['phone'] }}</p>
+            }
+          </div>
+          <div>
+            <label for="company-email" class="mb-1.5 block text-sm font-medium text-gr-text">Correo</label>
+            <input id="company-email" type="email" formControlName="email" autocomplete="email" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30" />
+          </div>
+          <div>
+            <label for="company-city" class="mb-1.5 block text-sm font-medium text-gr-text">Ciudad</label>
+            <input id="company-city" type="text" formControlName="city" autocomplete="address-level2" placeholder="Ej. La Paz" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30" />
+          </div>
+          <div>
+            <label for="company-address" class="mb-1.5 block text-sm font-medium text-gr-text">Dirección</label>
+            <input id="company-address" type="text" formControlName="address" autocomplete="street-address" placeholder="Calle, número, zona" class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30" />
+          </div>
+        </div>
+
+        <div class="mt-6 flex justify-end border-t border-gr-border-lite pt-5">
+          <button
+            type="submit"
+            [disabled]="savingProfile()"
+            class="cursor-pointer rounded-sm bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {{ savingProfile() ? 'Guardando...' : 'Guardar datos' }}
+          </button>
+        </div>
+      </form>
+
+      <!-- Códigos de lote: solo empresas que usan lotes o producen -->
+      @if (showLotCodes()) {
+    <form [formGroup]="lotSettingsForm" (ngSubmit)="saveLotSettings()" class="rounded-lg border border-gr-border bg-gr-surface p-6" aria-labelledby="lot-settings-title">
+      <h2 id="lot-settings-title" class="mb-1 text-lg font-semibold text-gr-text">Códigos de lote</h2>
+      <p class="mb-5 text-sm text-gr-sub">
+        El código que el sistema sugiere al registrar un lote de materia prima o de producto terminado. Siempre se puede editar a mano al momento de cargarlo.
+      </p>
+
+      <div>
+        <label class="mb-1.5 block text-sm font-medium text-gr-text">¿Quién arma el código?</label>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button" (click)="setLotCodeMode('auto')"
+            class="cursor-pointer rounded-sm border-2 px-4 py-3 text-left transition"
+            [class]="lotSettingsForm.controls.lotCodeMode.value === 'auto' ? 'border-gr-primary-dark bg-gr-primary-lite/30' : 'border-gr-border-lite hover:bg-gr-bg'"
+          >
+            <span class="block font-medium text-gr-text">Automático</span>
+            <span class="block text-xs text-gr-muted">El sistema sugiere el siguiente código disponible. Se puede cambiar a mano si hace falta.</span>
+          </button>
+          <button
+            type="button" (click)="setLotCodeMode('manual')"
+            class="cursor-pointer rounded-sm border-2 px-4 py-3 text-left transition"
+            [class]="lotSettingsForm.controls.lotCodeMode.value === 'manual' ? 'border-gr-primary-dark bg-gr-primary-lite/30' : 'border-gr-border-lite hover:bg-gr-bg'"
+          >
+            <span class="block font-medium text-gr-text">Manual</span>
+            <span class="block text-xs text-gr-muted">No se sugiere nada — cada vez se escribe el código a mano.</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-5 grid grid-cols-1 gap-4" [class.sm:grid-cols-2]="showMpPrefix()">
+        @if (showMpPrefix()) {
+          <div>
+            <label class="mb-1.5 block text-sm font-medium text-gr-text">Prefijo para materia prima (MP)</label>
+            <input
+              type="text" formControlName="lotCodePrefixMp" placeholder="MP"
+              class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+            >
+            <p class="mt-1.5 text-xs text-gr-muted">Se usa al registrar compras de insumos. Ejemplo: <span class="font-mono text-gr-sub">{{ mpCodeExample() }}</span></p>
           </div>
         }
         <div>
-          <label class="inline-block cursor-pointer rounded-sm bg-gr-bg px-3.5 py-2 text-sm font-medium text-gr-sub transition hover:bg-gr-border-lite hover:text-gr-text">
-            {{ uploadingLogo() ? 'Subiendo...' : 'Cambiar logo' }}
-            <input
-              type="file" accept="image/jpeg,image/png,image/webp" class="hidden"
-              [disabled]="uploadingLogo()" (change)="onLogoSelected($event)"
-            >
-          </label>
-          <p class="mt-1 text-xs text-gr-muted">JPG, PNG o WEBP, máx. 5MB.</p>
-          @if (logoError()) {
-            <p class="mt-1 text-xs text-gr-danger">{{ logoError() }}</p>
-          }
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div class="sm:col-span-2">
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">Nombre</label>
+          <label class="mb-1.5 block text-sm font-medium text-gr-text">Prefijo para producto terminado (PT)</label>
           <input
-            type="text" formControlName="name"
-            class="w-full rounded-md border border-gr-border bg-gr-bg px-3.5 py-2.5 text-gr-text outline-none focus:border-gr-primary-mid"
-          />
-          @if (form.controls.name.invalid && form.controls.name.touched) {
-            <p class="mt-1 text-xs text-gr-danger">El nombre es obligatorio.</p>
-          }
-        </div>
-
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">Industria</label>
-          <input type="text" formControlName="industry" class="w-full rounded-md border border-gr-border bg-gr-bg px-3.5 py-2.5 text-gr-text outline-none focus:border-gr-primary-mid" />
-        </div>
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">NIT</label>
-          <input type="text" formControlName="taxId" class="w-full rounded-md border border-gr-border bg-gr-bg px-3.5 py-2.5 text-gr-text outline-none focus:border-gr-primary-mid" />
-        </div>
-        <div>
-          <label for="company-phone" class="mb-1.5 block text-sm font-medium text-gr-text">Teléfono</label>
-          <app-phone-field inputId="company-phone" formControlName="phone" [invalid]="form.controls.phone.invalid && form.controls.phone.touched" />
-          @if (form.controls.phone.errors?.['phone'] && form.controls.phone.touched) {
-            <p class="mt-1.5 text-xs text-gr-danger">{{ form.controls.phone.errors?.['phone'] }}</p>
-          }
-        </div>
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">Correo</label>
-          <input type="email" formControlName="email" class="w-full rounded-md border border-gr-border bg-gr-bg px-3.5 py-2.5 text-gr-text outline-none focus:border-gr-primary-mid" />
-        </div>
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">Ciudad</label>
-          <input type="text" formControlName="city" class="w-full rounded-md border border-gr-border bg-gr-bg px-3.5 py-2.5 text-gr-text outline-none focus:border-gr-primary-mid" />
-        </div>
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">Dirección</label>
-          <input type="text" formControlName="address" class="w-full rounded-md border border-gr-border bg-gr-bg px-3.5 py-2.5 text-gr-text outline-none focus:border-gr-primary-mid" />
+            type="text" formControlName="lotCodePrefixPt" placeholder="PT"
+            class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+          >
+          <p class="mt-1.5 text-xs text-gr-muted">Se usa al registrar producción. Ejemplo: <span class="font-mono text-gr-sub">{{ ptCodeExample() }}</span></p>
         </div>
       </div>
 
-      <div class="mt-6 border-t border-gr-border-lite pt-5">
+      <label class="mt-4 flex w-fit cursor-pointer items-start gap-2.5">
+        <input type="checkbox" formControlName="includeProductCode" class="mt-0.5 h-4 w-4 cursor-pointer accent-gr-primary-dark">
+        <span class="text-sm text-gr-sub">
+          Incluir el código del producto en el lote
+          <span class="block text-xs text-gr-muted">Suma el código del producto en el medio, para distinguir lotes de distintos productos a simple vista.</span>
+        </span>
+      </label>
+
+      <div class="mt-5 border-t border-gr-border-lite pt-5">
         <button
           type="submit"
-          [disabled]="savingProfile()"
+          [disabled]="savingLotSettings()"
           class="rounded-sm bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {{ savingProfile() ? 'Guardando...' : 'Guardar cambios' }}
+          {{ savingLotSettings() ? 'Guardando...' : 'Guardar' }}
         </button>
       </div>
     </form>
+      }
+    </div>
 
-    <!-- Plan y suscripción (solo lectura) -->
-    @if (subscription(); as sub) {
-      <div class="rounded-lg border border-gr-border bg-gr-surface p-6">
-        <h2 class="mb-4 text-lg font-semibold text-gr-text">Plan y suscripción</h2>
-
-        <div class="mb-4 flex items-center justify-between">
-          <span class="font-medium text-gr-text">{{ sub.planName }}</span>
-          <span class="rounded-full px-2.5 py-0.5 text-xs font-medium" [class]="statusBadgeClass(sub.status)">
-            {{ statusLabel(sub.status) }}
-          </span>
-        </div>
-
-        <dl class="space-y-2.5 text-sm">
-          <div class="flex justify-between">
-            <dt class="text-gr-muted">Ciclo</dt>
-            <dd class="text-gr-text">{{ billingCycleLabel(sub.billingCycle) }}</dd>
-          </div>
-          @if (sub.trialEndsAt) {
-            <div class="flex justify-between">
-              <dt class="text-gr-muted">Fin de la prueba</dt>
-              <dd class="text-gr-text">{{ sub.trialEndsAt | date: 'dd/MM/yyyy' }}</dd>
+    <!-- Resumen fijo: quién eres y qué plan tienes -->
+    <aside class="space-y-6 lg:sticky lg:top-6" aria-label="Resumen de la empresa">
+      <section class="rounded-lg border border-gr-border bg-gr-surface p-6">
+        <div class="flex items-center gap-4">
+          @if (company()?.logoUrl) {
+            <img [src]="company()!.logoUrl" alt="Logo de {{ company()?.name }}" class="h-16 w-16 shrink-0 rounded-md border border-gr-border-lite object-contain" />
+          } @else {
+            <div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-md bg-gr-primary-lite/40 text-xl font-semibold text-gr-primary-dark" aria-hidden="true">
+              {{ initials() }}
             </div>
           }
-          @if (sub.currentPeriodEnd) {
-            <div class="flex justify-between">
-              <dt class="text-gr-muted">Fin del período actual</dt>
-              <dd class="text-gr-text">{{ sub.currentPeriodEnd | date: 'dd/MM/yyyy' }}</dd>
+          <div class="min-w-0">
+            <p class="truncate font-semibold text-gr-text">{{ company()?.name }}</p>
+            <label class="mt-1 inline-flex cursor-pointer text-sm font-medium text-gr-primary transition hover:text-gr-gold">
+              {{ uploadingLogo() ? 'Subiendo...' : company()?.logoUrl ? 'Cambiar logo' : 'Subir logo' }}
+              <input type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" [disabled]="uploadingLogo()" (change)="onLogoSelected($event)">
+            </label>
+          </div>
+        </div>
+        @if (logoError()) {
+          <p class="mt-2 text-xs text-gr-danger">{{ logoError() }}</p>
+        } @else {
+          <p class="mt-2 text-xs text-gr-muted">JPG, PNG o WEBP, hasta 5 MB. Sale en el ticket.</p>
+        }
+
+        <dl class="mt-5 space-y-2.5 border-t border-gr-border-lite pt-4 text-sm">
+          <div class="flex justify-between gap-3">
+            <dt class="text-gr-sub">Operación</dt>
+            <dd class="text-right font-medium text-gr-text">{{ presetLabel() }}</dd>
+          </div>
+          @if (subscription(); as sub) {
+            <div class="flex items-center justify-between gap-3">
+              <dt class="text-gr-sub">Plan</dt>
+              <dd class="flex items-center gap-2 font-medium text-gr-text">
+                {{ sub.planName }}
+                <span class="rounded-full px-2 py-0.5 text-xs font-medium" [class]="statusBadgeClass(sub.status)">{{ statusLabel(sub.status) }}</span>
+              </dd>
             </div>
+            <div class="flex justify-between gap-3">
+              <dt class="text-gr-sub">Ciclo</dt>
+              <dd class="text-gr-text">{{ billingCycleLabel(sub.billingCycle) }}</dd>
+            </div>
+            @if (sub.trialEndsAt) {
+              <div class="flex justify-between gap-3">
+                <dt class="text-gr-sub">Prueba hasta</dt>
+                <dd class="text-gr-text tabular-nums">{{ sub.trialEndsAt | date: 'dd/MM/yyyy' }}</dd>
+              </div>
+            }
+            @if (sub.currentPeriodEnd) {
+              <div class="flex justify-between gap-3">
+                <dt class="text-gr-sub">Próximo pago</dt>
+                <dd class="text-gr-text tabular-nums">{{ sub.currentPeriodEnd | date: 'dd/MM/yyyy' }}</dd>
+              </div>
+            }
           }
         </dl>
 
         @if (activeModules().length) {
           <div class="mt-5 border-t border-gr-border-lite pt-4">
-            <p class="mb-2 text-xs font-medium tracking-wide text-gr-muted uppercase">Módulos activos</p>
-            <div class="flex flex-wrap gap-1.5">
+            <p class="mb-2 text-sm text-gr-sub">Módulos</p>
+            <ul class="flex flex-wrap gap-1.5">
               @for (mod of activeModules(); track mod) {
-                <span class="rounded-full bg-gr-primary-lite/60 px-2.5 py-0.5 text-xs font-medium text-gr-primary-dark">
-                  {{ moduleLabel(mod) }}
-                </span>
+                <li class="rounded-full bg-gr-primary-lite/60 px-2.5 py-0.5 text-xs font-medium text-gr-primary-dark">{{ moduleLabel(mod) }}</li>
               }
-            </div>
+            </ul>
+            <p class="mt-3 text-xs text-gr-muted">Para sumar módulos, escribe a Thaya.</p>
           </div>
         }
-      </div>
-    }
+      </section>
+    </aside>
   </div>
-
-  <!-- Operación (solo lectura) -->
-  <div class="mt-6 rounded-lg border border-gr-border bg-gr-surface p-6">
-    <h2 class="mb-1 text-lg font-semibold text-gr-text">Configuración</h2>
-    <p class="mb-4 text-sm text-gr-sub">Qué módulos tiene habilitados tu empresa.</p>
-
-    <div class="rounded-sm border border-gr-border-lite bg-gr-bg px-4 py-3.5">
-      <span class="block text-xs font-medium tracking-wide text-gr-muted uppercase">Operación</span>
-      <span class="mt-1 block font-medium text-gr-text">{{ presetLabel() }}</span>
-    </div>
-    <p class="mt-3 text-sm text-gr-sub">Para cambiar módulos, contacta a Thaya.</p>
-  </div>
-
-  <!-- Códigos de lote — solo si la empresa usa lotes (no aplica para "Compran y venden") -->
-  <!-- @if (showLotCodes()) { -->
-  <form [formGroup]="lotSettingsForm" (ngSubmit)="saveLotSettings()" class="mt-6 rounded-lg border border-gr-border bg-gr-surface p-6">
-    <h2 class="mb-1 text-lg font-semibold text-gr-text">Códigos de lote</h2>
-    <p class="mb-5 text-sm text-gr-sub">
-      El código que el sistema sugiere al registrar un lote de materia prima o de producto terminado. Siempre se puede editar a mano al momento de cargarlo.
-    </p>
-
-    <div>
-      <label class="mb-1.5 block text-sm font-medium text-gr-text">¿Quién arma el código?</label>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <button
-          type="button" (click)="setLotCodeMode('auto')"
-          class="cursor-pointer rounded-sm border-2 px-4 py-3 text-left transition"
-          [class]="lotSettingsForm.controls.lotCodeMode.value === 'auto' ? 'border-gr-primary-dark bg-gr-primary-lite/30' : 'border-gr-border-lite hover:bg-gr-bg'"
-        >
-          <span class="block font-medium text-gr-text">Automático</span>
-          <span class="block text-xs text-gr-muted">El sistema sugiere el siguiente código disponible. Se puede cambiar a mano si hace falta.</span>
-        </button>
-        <button
-          type="button" (click)="setLotCodeMode('manual')"
-          class="cursor-pointer rounded-sm border-2 px-4 py-3 text-left transition"
-          [class]="lotSettingsForm.controls.lotCodeMode.value === 'manual' ? 'border-gr-primary-dark bg-gr-primary-lite/30' : 'border-gr-border-lite hover:bg-gr-bg'"
-        >
-          <span class="block font-medium text-gr-text">Manual</span>
-          <span class="block text-xs text-gr-muted">No se sugiere nada — cada vez se escribe el código a mano.</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="mt-5 grid grid-cols-1 gap-4" [class.sm:grid-cols-2]="showMpPrefix()">
-      @if (showMpPrefix()) {
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-gr-text">Prefijo para materia prima (MP)</label>
-          <input
-            type="text" formControlName="lotCodePrefixMp" placeholder="MP"
-            class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
-          >
-          <p class="mt-1.5 text-xs text-gr-muted">Se usa al registrar compras de insumos. Ejemplo: <span class="font-mono text-gr-sub">{{ mpCodeExample() }}</span></p>
-        </div>
-      }
-      <div>
-        <label class="mb-1.5 block text-sm font-medium text-gr-text">Prefijo para producto terminado (PT)</label>
-        <input
-          type="text" formControlName="lotCodePrefixPt" placeholder="PT"
-          class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
-        >
-        <p class="mt-1.5 text-xs text-gr-muted">Se usa al registrar producción. Ejemplo: <span class="font-mono text-gr-sub">{{ ptCodeExample() }}</span></p>
-      </div>
-    </div>
-
-    <label class="mt-4 flex w-fit cursor-pointer items-start gap-2.5">
-      <input type="checkbox" formControlName="includeProductCode" class="mt-0.5 h-4 w-4 cursor-pointer accent-gr-primary-dark">
-      <span class="text-sm text-gr-sub">
-        Incluir el código del producto en el lote
-        <span class="block text-xs text-gr-muted">Suma el código del producto en el medio, para distinguir lotes de distintos productos a simple vista.</span>
-      </span>
-    </label>
-
-    <div class="mt-5 border-t border-gr-border-lite pt-5">
-      <button
-        type="submit"
-        [disabled]="savingLotSettings()"
-        class="rounded-sm bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {{ savingLotSettings() ? 'Guardando...' : 'Guardar' }}
-      </button>
-    </div>
-  </form>
-  <!-- } -->
 }

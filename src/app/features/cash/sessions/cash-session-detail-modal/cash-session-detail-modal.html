@@ -1,0 +1,135 @@
+<app-modal [title]="session() ? 'Caja #' + session()!.number : 'Caja'" size="lg" (close)="close.emit()">
+  @if (errorMessage()) {
+    <div class="mb-4 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger" role="alert">{{ errorMessage() }}</div>
+  }
+
+  @if (loading()) {
+    <p class="text-gr-sub">Cargando…</p>
+  } @else if (session(); as s) {
+    <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
+      <div class="text-sm">
+        <p class="font-medium text-gr-text">{{ s.userName ?? 'Cajero' }}</p>
+        <p class="text-gr-sub tabular-nums">
+          Apertura {{ s.openedAt | localDateTime }}
+          @if (s.closedAt) { · Cierre {{ s.closedAt | localDateTime }} }
+        </p>
+        @if (s.closedByName && s.closedByName !== s.userName) {
+          <p class="text-gr-sub">Cerró: {{ s.closedByName }}</p>
+        }
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        @if (s.status === 'Open') {
+          <span class="rounded-full bg-gr-success-bg px-2.5 py-0.5 text-xs font-medium text-gr-success">Abierta</span>
+          @if (openTooLong()) {
+            <span class="rounded-full bg-gr-warning-bg px-2.5 py-0.5 text-xs font-medium text-gr-warning">Abierta {{ elapsed(s.openedAt) }}</span>
+          }
+        } @else {
+          <span class="rounded-full bg-gr-bg px-2.5 py-0.5 text-xs font-medium text-gr-sub">Cerrada</span>
+        }
+      </div>
+    </div>
+
+    <!-- Arqueo: la diferencia es lo que importa. -->
+    <div class="mb-5 rounded-lg border border-gr-border">
+      <table class="w-full text-sm">
+        <tbody>
+          <tr class="border-b border-gr-border-lite">
+            <th scope="row" class="px-4 py-2.5 text-left font-normal text-gr-sub">Efectivo inicial</th>
+            <td class="px-4 py-2.5 text-right text-gr-text tabular-nums">{{ (summary()?.openingAmount ?? s.openingAmount) | money }}</td>
+          </tr>
+          @for (p of paymentRows(); track p.methodId) {
+            <tr class="border-b border-gr-border-lite">
+              <th scope="row" class="px-4 py-2.5 text-left font-normal text-gr-sub">{{ methodLabel(p.methodType, p.methodName) }} <span class="text-gr-muted">({{ p.count }})</span></th>
+              <td class="px-4 py-2.5 text-right tabular-nums" [class]="p.methodType === 'Cash' ? 'text-gr-text' : 'text-gr-sub'">{{ p.amount | money }}</td>
+            </tr>
+          }
+          <tr class="border-b border-gr-border-lite">
+            <th scope="row" class="px-4 py-2.5 text-left font-semibold text-gr-text">Efectivo esperado</th>
+            <td class="px-4 py-2.5 text-right font-semibold text-gr-text tabular-nums">{{ (s.expectedCash ?? summary()?.expectedCash) | money }}</td>
+          </tr>
+          @if (s.status === 'Closed') {
+            <tr class="border-b border-gr-border-lite">
+              <th scope="row" class="px-4 py-2.5 text-left font-normal text-gr-sub">Efectivo contado</th>
+              <td class="px-4 py-2.5 text-right text-gr-text tabular-nums">{{ s.countedCash | money }}</td>
+            </tr>
+            @if (difference(); as d) {
+              <tr>
+                <th scope="row" class="px-4 py-3 text-left font-semibold text-gr-text">Diferencia</th>
+                <td class="px-4 py-3 text-right text-lg font-bold tabular-nums" [class]="d.textClass">{{ d.label }}</td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+      @if (s.closingNotes) {
+        <p class="border-t border-gr-border-lite px-4 py-2.5 text-sm text-gr-sub">Nota: <span class="text-gr-text">{{ s.closingNotes }}</span></p>
+      }
+    </div>
+
+    @if (summary(); as sum) {
+      <dl class="mb-5 grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-4">
+        <div><dt class="text-gr-sub">Ventas</dt><dd class="font-medium text-gr-text tabular-nums">{{ sum.salesCount }} · {{ sum.salesTotal | money }}</dd></div>
+        <div><dt class="text-gr-sub">Promociones</dt><dd class="font-medium text-gr-text tabular-nums">{{ -sum.promotionDiscountTotal | money }}</dd></div>
+        <div><dt class="text-gr-sub">Desc. manual</dt><dd class="font-medium text-gr-text tabular-nums">{{ -sum.manualDiscountTotal | money }}</dd></div>
+        <div><dt class="text-gr-sub">A crédito</dt><dd class="font-medium text-gr-text tabular-nums">{{ sum.creditSalesTotal | money }}</dd></div>
+      </dl>
+    }
+
+    <h3 class="mb-2 text-sm font-semibold text-gr-text">Cobros</h3>
+    @if (paymentsLoading()) {
+      <p class="text-sm text-gr-sub">Cargando cobros…</p>
+    } @else if (payments().length === 0) {
+      <p class="text-sm text-gr-sub">Sin cobros en esta caja.</p>
+    } @else {
+      <div class="overflow-x-auto rounded-md border border-gr-border-lite">
+        <table class="w-full text-left text-sm">
+          <thead>
+            <tr class="border-b border-gr-border-lite text-xs font-medium text-gr-muted">
+              <th class="px-3 py-2">Hora</th>
+              <th class="px-3 py-2">Venta</th>
+              <th class="px-3 py-2">Cliente</th>
+              <th class="px-3 py-2">Método</th>
+              <th class="px-3 py-2 text-right">Monto</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (p of payments(); track p.id) {
+              <tr class="border-b border-gr-border-lite last:border-b-0">
+                <td class="px-3 py-2 text-gr-sub tabular-nums whitespace-nowrap">{{ (p.paidAt ?? p.createdAt) | localDateTime: 'time' }}</td>
+                <td class="px-3 py-2 text-gr-text tabular-nums">{{ p.salesOrderNumber != null ? '#' + p.salesOrderNumber : '—' }}</td>
+                <td class="max-w-48 truncate px-3 py-2 text-gr-text">{{ p.customerName ?? '—' }}</td>
+                <td class="px-3 py-2 text-gr-text">{{ methodLabel(p.paymentMethodType, p.paymentMethodName) }}</td>
+                <td class="px-3 py-2 text-right font-medium text-gr-text tabular-nums whitespace-nowrap">{{ p.amount | money }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+
+  @if (session(); as s) {
+    <div modalFooter class="flex flex-wrap items-center gap-2 border-t border-gr-border-lite px-6 py-4">
+      <button type="button" (click)="print('ticket80')" [disabled]="printing() !== null"
+        class="cursor-pointer rounded-md border border-gr-border px-4 py-2 text-sm font-semibold text-gr-text transition hover:bg-gr-bg disabled:opacity-60">
+        {{ printing() === 'ticket80' ? 'Preparando…' : 'Imprimir 80 mm' }}
+      </button>
+      <button type="button" (click)="print('a4')" [disabled]="printing() !== null"
+        class="cursor-pointer rounded-md border border-gr-border px-4 py-2 text-sm font-semibold text-gr-text transition hover:bg-gr-bg disabled:opacity-60">
+        {{ printing() === 'a4' ? 'Preparando…' : 'Imprimir A4' }}
+      </button>
+      @if (s.status === 'Open') {
+        <button type="button" (click)="askClose()"
+          class="ml-auto cursor-pointer rounded-md bg-gr-primary-dark px-4 py-2 text-sm font-semibold text-gr-primary-lite transition hover:bg-gr-primary">
+          Cerrar caja
+        </button>
+      }
+    </div>
+  }
+</app-modal>
+
+<app-close-cash-dialog (closed)="onClosed($event)" />
+
+@if (report(); as r) {
+  <app-cash-closing-print [report]="r" />
+}

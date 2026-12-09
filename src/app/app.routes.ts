@@ -218,9 +218,28 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/sales/sales-order-form/sales-order-form').then(m => m.SalesOrderForm),
       },
+      // 002 — Promociones: solo Admin las crea y edita (el punto de venta las aplica solo).
+      {
+        path: 'sales/promotions',
+        canActivate: [roleGuard('Admin')],
+        loadComponent: () =>
+          import('./features/sales/promotions/promotions-list').then(m => m.PromotionsList),
+      },
       // 'sales/:id' (detalle) ya no es página — "Ver" abre un modal desde sales-orders-list.
       // --- Fase 4b: Caja ---
       // Ver pagos: Admin y Ventas (solo cobros de ventas). CRUD de métodos: solo Admin.
+      // 002 — Caja por usuario. "Mi caja": quien cobra (Admin y Ventas). "Cierres": solo Admin
+      // ve las cajas de todos. Ambas se ocultan del menú si la empresa no usa caja.
+      {
+        path: 'cash/register',
+        canActivate: [roleGuard('Admin', 'Assistant')],
+        loadComponent: () => import('./features/cash/register/cash-register-page').then(m => m.CashRegisterPage),
+      },
+      {
+        path: 'cash/sessions',
+        canActivate: [roleGuard('Admin')],
+        loadComponent: () => import('./features/cash/sessions/cash-sessions-list').then(m => m.CashSessionsList),
+      },
       {
         path: 'cash/payments',
         canActivate: [roleGuard('Admin', 'Assistant')],

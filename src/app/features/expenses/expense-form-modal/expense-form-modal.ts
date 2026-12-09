@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output, signal } from '@angular/core';
+import { CompanyContextService } from '../../../core/services/company-context';
+import { localToday } from '../../../shared/local-date';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Modal } from '../../../shared/modal/modal';
@@ -37,7 +39,7 @@ export class ExpenseFormModal implements OnInit {
   submitting = signal(false);
   errorMessage = signal<string | null>(null);
 
-  today = new Date().toISOString().slice(0, 10);
+  today = localToday(inject(CompanyContextService).timeZone());
 
   form = this.fb.group({
     date: [this.today, Validators.required],

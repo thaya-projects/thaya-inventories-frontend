@@ -76,6 +76,18 @@
     outline-offset: 2px;
     border-radius: 4px;
   }
+  /* Diálogos nativos (<dialog> + showModal): el fondo de la página no se desplaza detrás
+     (guía prevent-page-scroll-under-modal-dialog). Sin tocar overflow de html/body. */
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgb(29 43 31 / 0.5);
+  }
+
+  /* Documentos imprimibles (app-print-document): no se ven en pantalla. */
+  .print-only-target { display: none; }
+
   ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--color-gr-border); border-radius: 99px; }
@@ -133,5 +145,71 @@
     .print-page-break { page-break-after: always; }
 
     @page { size: A4; margin: 10mm; }
+
+    /* Impresión de un documento puntual (PrintService): solo él sale en la hoja. */
+    html.printing-doc body > *:not([data-printing]) { display: none !important; }
+    html.printing-doc .print-only-target[data-printing] { display: block !important; }
+
+    /* Ticket de 80 mm (≈72 mm útiles). Todo negro y sin fondos: las térmicas imprimen
+       los grises como manchas. Cifras tabulares para que las columnas de montos alineen. */
+    .print-only-target.print-ticket80,
+    .print-only-target[data-printing="ticket80"] {
+      width: 72mm !important;
+      max-width: 72mm !important;
+      font-size: 11px;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+      color: #000 !important;
+    }
+    .print-only-target[data-printing="ticket80"] *,
+    .print-only-target.print-ticket80 * {
+      color: #000 !important;
+      background: transparent !important;
+      box-shadow: none !important;
+      border-color: #000 !important;
+    }
+    .print-only-target[data-printing="ticket80"] > *,
+    .print-only-target.print-ticket80 > * { break-inside: auto; page-break-inside: auto; }
+    .print-only-target[data-printing="a4"] { font-size: 12px; color: #000; font-variant-numeric: tabular-nums; }
+  }
+}
+
+/* 002 — Chips de presentación del punto de venta: radios nativos (accesibles con teclado)
+   con aspecto de chip. Cada toque agrega 1 de esa presentación. */
+@layer components {
+  .pres-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: 16rem;
+    min-height: 2.25rem;
+    cursor: pointer;
+    border: 1px solid var(--color-gr-border);
+    border-radius: var(--radius-full);
+    background: var(--color-gr-surface);
+    padding: 0.375rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-gr-text);
+    transition: background-color 150ms ease, border-color 150ms ease, transform 100ms ease;
+  }
+  .pres-chip:hover { border-color: var(--color-gr-primary-mid); background: var(--color-gr-primary-lite); }
+  .pres-chip:active { transform: scale(0.97); }
+  .pres-chip:has(input:checked) { border-color: var(--color-gr-primary-dark); }
+  .pres-chip:has(input:focus-visible) { outline: 2px solid var(--color-gr-primary); outline-offset: 2px; }
+  .pres-chip-count {
+    flex-shrink: 0;
+    border-radius: var(--radius-full);
+    background: var(--color-gr-primary-dark);
+    padding: 0 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    color: var(--color-gr-primary-lite);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pres-chip { transition: none; }
+    .pres-chip:active { transform: none; }
   }
 }

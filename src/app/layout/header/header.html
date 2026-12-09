@@ -24,8 +24,28 @@
   </div>
 
   <!-- Right side -->
-  <div class="flex items-center gap-4">
+  <div class="flex items-center gap-3 sm:gap-4">
     <span class="hidden text-[13px] text-gr-muted sm:block">{{ today }}</span>
+    @if (showCashIndicator() && currentCash() !== undefined) {
+      @if (currentCash(); as cash) {
+        <a
+          routerLink="/cash/register"
+          class="flex items-center gap-1.5 rounded-full border border-gr-border px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-gr-text transition hover:bg-gr-bg"
+          [title]="'Caja #' + cash.number + ' abierta'"
+        >
+          <span class="h-2 w-2 shrink-0 rounded-full bg-gr-success" aria-hidden="true"></span>
+          Caja #{{ cash.number }}
+        </a>
+      } @else {
+        <a
+          routerLink="/cash/register"
+          class="flex items-center gap-1.5 rounded-full border border-gr-warning/30 bg-gr-warning-bg px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-gr-warning transition hover:brightness-95"
+        >
+          <span class="h-2 w-2 shrink-0 rounded-full border border-gr-warning" aria-hidden="true"></span>
+          Abrir caja
+        </a>
+      }
+    }
     @if (showNotificationBell()) {
       <app-notification-bell />
     }

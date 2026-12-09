@@ -1,10 +1,14 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { DatePipe } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { SalesOrdersService } from '../../../core/services/sales-orders';
-import { SalesOrder } from '../../../core/models/sales-order.model';
+import { SaleItemResponse, SalesOrder } from '../../../core/models/sales-order.model';
+import { LocalDateTimePipe } from '../../../shared/pipes/local-date-time.pipe';
+import { MoneyPipe } from '../../../shared/pipes/money.pipe';
+import { SaleTicket } from '../../../shared/print/sale-ticket/sale-ticket';
+import { OpenCashDialog } from '../../cash/register/open-cash-dialog/open-cash-dialog';
+import { formatQuantity } from '../../../shared/presentation';
 import { SalesOrderPaymentsService } from '../../../core/services/sales-order-payments';
 import { SalesOrderPayment } from '../../../core/models/sales-order-payment.model';
 import { PaymentMethodsService } from '../../../core/services/payment-methods';
@@ -18,6 +22,31 @@ import { InfoHint } from '../../../shared/info-hint/info-hint';
 import { dispatchActionLabel, saleStatusBadgeClass, saleStatusLabel } from '../sale-status';
 
 type SalesOrderConfirmAction = 'dispatch' | 'cancel';
+
+// Filas del detalle: una por producto, salvo los combos, que van en un bloque.
+export type SaleDetailRow =
+  | { kind: 'item'; key: string; item: SaleItemResponse }
+  | { kind: 'combo'; key: string; name: string; total: number; items: SaleItemResponse[] };
+
+export function saleDetailRows(items: SaleItemResponse[]): SaleDetailRow[] {
+  const rows: SaleDetailRow[] = [];
+  const combos = new Map<string, Extract<SaleDetailRow, { kind: 'combo' }>>();
+  for (const item of items) {
+    if (!item.comboGroupId) {
+      rows.push({ kind: 'item', key: item.id, item });
+      continue;
+    }
+    let combo = combos.get(item.comboGroupId);
+    if (!combo) {
+      combo = { kind: 'combo', key: item.comboGroupId, name: item.promotionName ?? 'Combo', total: 0, items: [] };
+      combos.set(item.comboGroupId, combo);
+      rows.push(combo);
+    }
+    combo.items.push(item);
+    combo.total += item.total ?? 0;
+  }
+  return rows;
+}
 
 const FREIGHT_LABELS_FACTORY: Record<string, string> = {
   None: 'Retira en planta',
@@ -35,7 +64,7 @@ const FREIGHT_LABELS_INVENTORY: Record<string, string> = {
 
 @Component({
   selector: 'app-sales-order-detail-modal',
-  imports: [InfoHint, RouterLink, DatePipe, ReactiveFormsModule, Modal, ConfirmDialog],
+  imports: [InfoHint, RouterLink, LocalDateTimePipe, MoneyPipe, ReactiveFormsModule, Modal, ConfirmDialog, SaleTicket, OpenCashDialog],
   templateUrl: './sales-order-detail-modal.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -49,6 +78,18 @@ export class SalesOrderDetailModal implements OnInit {
   private fb = inject(FormBuilder);
 
   orderId = input.required<string>();
+  // Abrir e imprimir el ticket de 80 mm (después de cobrar con "imprimir siempre").
+  autoPrint = input(false);
+  private autoPrinted = false;
+
+  constructor() {
+    effect(() => {
+      if (!this.autoPrint() || this.autoPrinted || !this.order() || this.paymentsLoading()) return;
+      this.autoPrinted = true;
+      // Un tick para que el ticket se pinte con los cobros antes de abrir el diálogo de impresión.
+      setTimeout(() => this.printTicket(), 50);
+    });
+  }
   close = output<void>();
   updated = output<SalesOrder>();
 
@@ -125,6 +166,28 @@ export class SalesOrderDetailModal implements OnInit {
   });
   freightLabel = (type: string) => (this.isFactory() ? FREIGHT_LABELS_FACTORY : FREIGHT_LABELS_INVENTORY)[type] ?? type;
 
+  // 002 — líneas con presentación, rebajas y combos agrupados.
+  rows = computed(() => saleDetailRows(this.order()?.items ?? []));
+  qty = formatQuantity;
+  hasDiscounts = computed(() => (this.order()?.items ?? []).some(i => (i.promotionDiscount ?? 0) > 0 || (i.manualDiscount ?? 0) > 0));
+
+  // Ticket de 80 mm (venta ya registrada).
+  private ticket = viewChild(SaleTicket);
+  printTicket() {
+    this.ticket()?.print();
+  }
+
+  // Cobro sin caja abierta (409 CashSessionRequired): se ofrece abrirla aquí mismo.
+  private openCash = viewChild(OpenCashDialog);
+  needsCashSession = signal(false);
+  openCashDialog() {
+    this.openCash()?.show();
+  }
+  onCashOpened() {
+    this.needsCashSession.set(false);
+    this.paymentErrorMessage.set(null);
+  }
+
   paymentForm = this.fb.group({
     paymentMethodId: ['', Validators.required],
     amount: [0, [Validators.required, Validators.min(0.01)]],
@@ -171,6 +234,7 @@ export class SalesOrderDetailModal implements OnInit {
 
   openPaymentModal() {
     this.paymentErrorMessage.set(null);
+    this.needsCashSession.set(false);
     this.paymentForm.reset({
       paymentMethodId: '',
       amount: this.balanceDue() ?? 0,
@@ -221,7 +285,9 @@ export class SalesOrderDetailModal implements OnInit {
         },
         error: (err: HttpErrorResponse) => {
           this.submittingPayment.set(false);
-          this.paymentErrorMessage.set(this.mapError(err));
+          const cashRequired = err.status === 409 && err.error?.code === 'CashSessionRequired';
+          this.needsCashSession.set(cashRequired);
+          this.paymentErrorMessage.set(cashRequired ? 'Para cobrar, abre tu caja.' : this.mapError(err));
         },
       });
   }

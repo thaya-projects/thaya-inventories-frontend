@@ -1,16 +1,24 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
-import { catchError, forkJoin, of } from 'rxjs';
+import { Subject, catchError, debounceTime, forkJoin, map, of, switchMap, tap } from 'rxjs';
 import { CustomerFormModal } from '../customer-form-modal/customer-form-modal';
 import { ConfirmDialog } from '../../../shared/confirm-dialog/confirm-dialog';
 import { SalesOrdersService } from '../../../core/services/sales-orders';
 import { ProductsService } from '../../../core/services/products';
 import { CustomersService } from '../../../core/services/customers';
-import { Product } from '../../../core/models/product.model';
+import { Product, ProductPresentation } from '../../../core/models/product.model';
 import { Customer } from '../../../core/models/customer.model';
-import { FreightType, SaveSalesOrderRequest } from '../../../core/models/sales-order.model';
+import {
+  FreightType,
+  ManualDiscountKind,
+  QuoteLine,
+  QuoteSalesOrderResponse,
+  SaleItemRequest,
+  SaveSalesOrderRequest,
+} from '../../../core/models/sales-order.model';
 import { ToastService } from '../../../shared/toast/toast.service';
 import { CompanyContextService } from '../../../core/services/company-context';
 import { TransportersService } from '../../../core/services/transporters';
@@ -19,6 +27,16 @@ import { PaymentMethodsService } from '../../../core/services/payment-methods';
 import { SalesOrderPaymentsService } from '../../../core/services/sales-order-payments';
 import { PaymentMethod, paymentMethodLabel } from '../../../core/models/payment-method.model';
 import { SalesOrder } from '../../../core/models/sales-order.model';
+import { AuthService } from '../../../core/services/auth';
+import { CashSessionsService } from '../../../core/services/cash-sessions';
+import { PromotionsService } from '../../../core/services/promotions';
+import { Promotion } from '../../../core/models/promotion.model';
+import { MoneyPipe } from '../../../shared/pipes/money.pipe';
+import { LocalDateTimePipe } from '../../../shared/pipes/local-date-time.pipe';
+import { formatMoney, parseDecimal, roundMoney } from '../../../shared/money';
+import { localToday } from '../../../shared/local-date';
+import { formatQuantity, sellablePresentations, stockBreakdownText } from '../../../shared/presentation';
+import { OpenCashDialog } from '../../cash/register/open-cash-dialog/open-cash-dialog';
 
 // Tienda: cómo pagó el cliente al momento de la venta.
 type PayMode = 'full' | 'partial' | 'credit';
@@ -34,29 +52,62 @@ const FREIGHT_TYPES: { value: FreightType; label: string; hint: string }[] = [
   { value: 'CompanyPays', label: 'Empresa paga', hint: 'La empresa asume el costo' },
 ];
 
+// 002: una línea por producto + presentación (o por combo). `key` une la línea con su
+// cotización y sus avisos de stock.
 interface ItemSeed {
   id?: string | null;
   productId: string;
+  presentationId?: string | null;
+  comboPromotionId?: string | null;
   unitOfMeasureId: string;
   quantity: number;
   unitPrice: number;
+  manualDiscountKind?: ManualDiscountKind | null;
+  manualDiscountValue?: number | null;
+  priceEdited?: boolean;
 }
 
 // Shape real de itemsArray.getRawValue() — newItemGroup() más abajo define
 // exactamente estos controles.
 interface ItemFormValue {
+  key: string;
   id: string | null;
   productId: string;
+  presentationId: string | null;
+  comboPromotionId: string | null;
   unitOfMeasureId: string;
   quantity: number;
   unitPrice: number;
+  manualDiscountKind: ManualDiscountKind | null;
+  manualDiscountValue: number | null;
+  priceEdited: boolean;
 }
+
+// "Imprimir siempre al cobrar": preferencia por dispositivo (localStorage puede fallar en privado).
+const AUTO_PRINT_KEY = 'thaya.pos.autoPrintTicket';
+function readAutoPrint(): boolean {
+  try {
+    return localStorage.getItem(AUTO_PRINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function writeAutoPrint(value: boolean): void {
+  try {
+    localStorage.setItem(AUTO_PRINT_KEY, value ? '1' : '0');
+  } catch {
+    /* sin almacenamiento: la opción vale solo para esta venta */
+  }
+}
+
+let lineSeq = 0;
+const newLineKey = () => `l${Date.now().toString(36)}${(++lineSeq).toString(36)}`;
 
 type WizardStep = 1 | 2 | 3;
 
 @Component({
   selector: 'app-sales-order-form',
-  imports: [ReactiveFormsModule, RouterLink, CustomerFormModal, ConfirmDialog],
+  imports: [ReactiveFormsModule, RouterLink, CustomerFormModal, ConfirmDialog, MoneyPipe, LocalDateTimePipe, OpenCashDialog],
   templateUrl: './sales-order-form.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -104,7 +155,40 @@ export class SalesOrderForm {
   productSearch = signal('');
   showCustomerModal = signal(false);
 
-  today = new Date().toISOString().slice(0, 10);
+  // "Hoy" en la zona de la empresa (toISOString daba mañana después de las 20:00 en Bolivia).
+  today = localToday(this.companyContext.timeZone());
+  // Hora que se muestra en Confirmar (la definitiva la fija el servidor al guardar: soldAt).
+  confirmAt = signal(new Date());
+
+  // --- 002: roles, caja, promociones y cotización ---
+  private auth = inject(AuthService);
+  private cashSessions = inject(CashSessionsService);
+  private promotionsService = inject(PromotionsService);
+  private destroyRef = inject(DestroyRef);
+
+  isAdmin = computed(() => this.auth.currentUser()?.role === 'Admin');
+  maxManualDiscountPercent = this.companyContext.maxManualDiscountPercent;
+  usesCashRegister = this.companyContext.usesCashRegister;
+  currentCash = this.cashSessions.currentSession;
+  private openCash = viewChild(OpenCashDialog);
+
+  combos = signal<Promotion[]>([]);
+  // Producto con presentaciones cuyos chips están abiertos debajo de su fila.
+  expandedProductId = signal<string | null>(null);
+  // Línea con el panel de "Descuento" abierto.
+  discountEditorKey = signal<string | null>(null);
+  discountDraftKind = signal<ManualDiscountKind>('Percent');
+  discountDraftValue = signal('');
+  discountDraftError = signal<string | null>(null);
+
+  quote = signal<QuoteSalesOrderResponse | null>(null);
+  quotePending = signal(false);
+  quoteError = signal<string | null>(null);
+  // El backend todavía no expone /quote (404): se calcula como antes, sin bloquear.
+  private quoteUnavailable = false;
+  private quote$ = new Subject<void>();
+
+  autoPrintTicket = signal(readAutoPrint());
 
   form = this.fb.group({
     date: [this.today, Validators.required],
@@ -140,13 +224,57 @@ export class SalesOrderForm {
   filteredProducts = computed(() => {
     const query = this.productSearch().trim().toLowerCase();
     const all = this.products();
+    // También por código de barras de sus paquetes (escanear el six pack lo encuentra).
     const matches = query
-      ? all.filter(p => p.name.toLowerCase().includes(query) || p.code.toLowerCase().includes(query))
+      ? all.filter(p =>
+          p.name.toLowerCase().includes(query) ||
+          p.code.toLowerCase().includes(query) ||
+          (p.presentations ?? []).some(pr => pr.isActive && pr.barcode?.toLowerCase() === query))
       : all;
     return matches.slice(0, PRODUCT_RESULTS_LIMIT);
   });
 
   constructor() {
+    // Cotización en el servidor: cada cambio del carrito, con 250 ms de pausa, y se descarta
+    // la petición anterior (switchMap). Mientras llega, el total queda atenuado.
+    this.quote$
+      .pipe(
+        tap(() => this.quotePending.set(this.itemsArray.length > 0 && !this.quoteUnavailable)),
+        debounceTime(250),
+        switchMap(() => {
+          if (this.itemsArray.length === 0 || this.quoteUnavailable) {
+            return of({ ok: true as const, res: null });
+          }
+          return this.salesOrdersService.quote(this.buildQuoteRequest()).pipe(
+            map(res => ({ ok: true as const, res })),
+            catchError((err: HttpErrorResponse) => of({ ok: false as const, err })),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe(result => {
+        this.quotePending.set(false);
+        if (result.ok) {
+          this.quote.set(result.res);
+          this.quoteError.set(null);
+          return;
+        }
+        if (result.err.status === 404) {
+          this.quoteUnavailable = true;
+          this.quote.set(null);
+          this.quoteError.set(null);
+          return;
+        }
+        this.quoteError.set(this.quoteErrorMessage(result.err));
+      });
+    this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.quote$.next());
+
+
+    // Caja por usuario: saber si quien vende tiene caja abierta para cobrar.
+    effect(() => {
+      if (this.usesCashRegister() && !this.isEditMode) this.cashSessions.ensureCurrentLoaded();
+    });
+
     effect(() => {
       if (this.isFactory() || this.isEditMode || this.paymentMethodsRequested || !this.companyContext.company()) return;
       this.paymentMethodsRequested = true;
@@ -170,10 +298,14 @@ export class SalesOrderForm {
       // Una venta puede ser de cualquier tipo de producto, no solo terminado.
       products: this.productsService.list(1, PRODUCTS_PAGE_SIZE, { isActive: true }),
       customers: this.customersService.list({ isActive: true }),
+      // Combos vigentes para la fila "Combos" (si falla o no hay, la fila no aparece). Se cargan
+      // antes que el pedido: al editar, la cantidad de combos de cada grupo sale de su receta.
+      combos: this.promotionsService.availableCombos().pipe(catchError(() => of([] as Promotion[]))),
     }).subscribe({
-      next: ({ products, customers }) => {
+      next: ({ products, customers, combos }) => {
         this.products.set(products.items);
         this.customers.set(customers);
+        this.combos.set(combos.filter(c => c.type === 'Combo' && c.comboPrice != null));
 
         if (this.orderId) {
           this.loadOrder(this.orderId);
@@ -208,15 +340,38 @@ export class SalesOrderForm {
           notes: order.notes ?? '',
         });
 
+        const seenCombos = new Set<string>();
         for (const item of order.items) {
+          // Combo: sus líneas comparten comboGroupId y su promotionId es el del combo.
+          if (item.comboGroupId && item.promotionId) {
+            if (seenCombos.has(item.comboGroupId)) continue;
+            seenCombos.add(item.comboGroupId);
+            const def = this.combos().find(c => c.id === item.promotionId);
+            const perCombo = def?.comboItems.find(ci => ci.productId === item.productId)?.quantity ?? item.quantity;
+            this.addItem({
+              productId: '',
+              comboPromotionId: item.promotionId,
+              unitOfMeasureId: '',
+              quantity: Math.max(1, Math.round(item.quantity / (perCombo || 1))),
+              unitPrice: 0,
+            });
+            continue;
+          }
           this.addItem({
             id: item.id,
             productId: item.productId,
+            presentationId: item.presentationId ?? null,
             unitOfMeasureId: item.unitOfMeasureId ?? '',
             quantity: item.quantity,
-            unitPrice: item.unitPrice ?? 0,
+            unitPrice: (this.isAdmin() && !item.promotionId ? item.unitPrice : item.listPrice) ?? item.unitPrice ?? 0,
+            manualDiscountKind: (item.manualDiscount ?? 0) > 0 ? 'Amount' : null,
+            manualDiscountValue: (item.manualDiscount ?? 0) > 0 ? item.manualDiscount! : null,
+            // Admin editando un pedido: se conserva el precio pactado (el servidor solo lo toma
+            // como manual si difiere del de lista). Ventas no puede: el servidor recotiza.
+            priceEdited: this.isAdmin() && !item.promotionId && !(item.manualDiscount ?? 0),
           });
         }
+        this.quote$.next();
 
         this.loading.set(false);
       },
@@ -285,7 +440,7 @@ export class SalesOrderForm {
     if (n === 1) return this.selectedCustomer()?.name ?? 'Cliente';
     if (n === 2) {
       const count = this.itemsArray.length;
-      return count === 0 ? 'Productos' : `${count} ${count === 1 ? 'producto' : 'productos'} · Bs ${this.total().toFixed(2)}`;
+      return count === 0 ? 'Productos' : `${count} ${count === 1 ? 'producto' : 'productos'} · ${formatMoney(this.total())}`;
     }
     return 'Confirmar';
   }
@@ -319,16 +474,24 @@ export class SalesOrderForm {
       return;
     }
     this.errorMessage.set(null);
+    this.confirmAt.set(new Date());
     this.step.set(3);
   }
 
   private newItemGroup(seed: ItemSeed): FormGroup {
     return this.fb.group({
+      key: [newLineKey()],
       id: [seed.id ?? null],
-      productId: [seed.productId, Validators.required],
+      productId: [seed.productId],
+      presentationId: [seed.presentationId ?? null],
+      comboPromotionId: [seed.comboPromotionId ?? null],
       unitOfMeasureId: [seed.unitOfMeasureId],
       quantity: [seed.quantity, [Validators.required, Validators.min(0.0001)]],
       unitPrice: [seed.unitPrice, [Validators.required, Validators.min(0)]],
+      manualDiscountKind: [seed.manualDiscountKind ?? null],
+      manualDiscountValue: [seed.manualDiscountValue ?? null],
+      // Admin cambió el precio a mano: solo entonces se manda unitPrice (precio manual).
+      priceEdited: [seed.priceEdited ?? false],
     });
   }
 
@@ -336,30 +499,101 @@ export class SalesOrderForm {
     this.itemsArray.push(this.newItemGroup(seed));
   }
 
+  private lineValue(index: number): ItemFormValue {
+    return this.itemsArray.at(index).getRawValue() as ItemFormValue;
+  }
+
   productFor(productId: string): Product | undefined {
     return this.products().find(p => p.id === productId);
   }
 
-  itemIndexFor(productId: string): number {
-    return this.itemsArray.controls.findIndex(g => g.get('productId')!.value === productId);
+  presentationsFor(product: Product | undefined): ProductPresentation[] {
+    return sellablePresentations(product);
   }
 
-  cartQuantity(productId: string): number {
-    const index = this.itemIndexFor(productId);
+  presentationFor(productId: string, presentationId: string | null): ProductPresentation | null {
+    if (!presentationId) return null;
+    return this.productFor(productId)?.presentations?.find(p => p.id === presentationId) ?? null;
+  }
+
+  factorFor(productId: string, presentationId: string | null): number {
+    return this.presentationFor(productId, presentationId)?.factor ?? 1;
+  }
+
+  comboFor(promotionId: string | null): Promotion | undefined {
+    return promotionId ? this.combos().find(c => c.id === promotionId) : undefined;
+  }
+
+  isCombo(index: number): boolean {
+    return !!this.itemsArray.at(index).get('comboPromotionId')!.value;
+  }
+
+  // Una línea por producto + presentación (null = unidad base). Los combos van aparte.
+  itemIndexFor(productId: string, presentationId: string | null = null): number {
+    return this.itemsArray.controls.findIndex(
+      g =>
+        !g.get('comboPromotionId')!.value &&
+        g.get('productId')!.value === productId &&
+        (g.get('presentationId')!.value ?? null) === presentationId,
+    );
+  }
+
+  cartQuantity(productId: string, presentationId: string | null = null): number {
+    const index = this.itemIndexFor(productId, presentationId);
     return index === -1 ? 0 : Number(this.itemsArray.at(index).get('quantity')!.value) || 0;
   }
 
-  // Stock restante del producto de esa línea después de esta venta — negativo
-  // si la cantidad pedida supera lo disponible.
+  // Todo lo que el carrito saca de un producto, en unidades base (presentaciones y combos).
+  private cartBaseQuantity(productId: string): number {
+    let total = 0;
+    this.itemsArray.controls.forEach((g, i) => {
+      const v = this.lineValue(i);
+      const qty = Number(v.quantity) || 0;
+      if (v.comboPromotionId) {
+        for (const c of this.comboFor(v.comboPromotionId)?.comboItems ?? []) {
+          if (c.productId === productId) total += qty * c.quantity * this.factorFor(c.productId, c.presentationId);
+        }
+      } else if (v.productId === productId) {
+        total += qty * this.factorFor(v.productId, v.presentationId);
+      }
+    });
+    return total;
+  }
+
+  // Stock que queda del producto de esa línea después de esta venta, en unidades base —
+  // negativo si lo pedido supera lo disponible. null si no controla stock.
   stockRemaining(index: number): number | null {
-    const group = this.itemsArray.at(index);
-    const product = this.productFor(group.get('productId')!.value);
-    if (!product) return null;
-    const quantity = Number(group.get('quantity')!.value) || 0;
-    return product.currentStock - quantity;
+    const v = this.lineValue(index);
+    if (v.comboPromotionId) return null;
+    const product = this.productFor(v.productId);
+    if (!product || product.tracksStock === false) return null;
+    return roundMoney(product.currentStock - this.cartBaseQuantity(product.id));
+  }
+
+  // "4 paq. + 3 u." de lo que queda (solo productos con presentaciones).
+  stockRemainingBreakdown(index: number): string | null {
+    const remaining = this.stockRemaining(index);
+    if (remaining == null || remaining <= 0) return null;
+    return stockBreakdownText(remaining, this.productFor(this.lineValue(index).productId));
+  }
+
+  hasPresentationsInLine(index: number): boolean {
+    return sellablePresentations(this.productFor(this.lineValue(index).productId)).length > 0;
+  }
+
+  // Aviso del servidor para esa línea (ej. "Faltan 2 u."), o del cálculo local.
+  lineWarning(index: number): string | null {
+    const key = this.lineValue(index).key;
+    const warning = this.quote()?.warnings?.find(w => w.key === key);
+    if (warning) return warning.message;
+    const remaining = this.stockRemaining(index);
+    if (remaining != null && remaining < 0) return `Faltan ${formatQuantity(-remaining)} u.`;
+    return null;
   }
 
   exceedsStock(index: number): boolean {
+    const key = this.lineValue(index).key;
+    if (this.quote()?.warnings?.some(w => w.key === key && w.code === 'InsufficientStock')) return true;
     const remaining = this.stockRemaining(index);
     return remaining != null && remaining < 0;
   }
@@ -368,14 +602,17 @@ export class SalesOrderForm {
     return this.itemsArray.controls.some((_, i) => this.exceedsStock(i));
   }
 
-  incrementProduct(product: Product) {
-    const index = this.itemIndexFor(product.id);
+  // Agrega 1 del producto en esa presentación (null = unidad).
+  incrementProduct(product: Product, presentationId: string | null = null) {
+    const index = this.itemIndexFor(product.id, presentationId);
     if (index === -1) {
+      const presentation = presentationId ? product.presentations?.find(p => p.id === presentationId) : null;
       this.addItem({
         productId: product.id,
+        presentationId,
         unitOfMeasureId: product.unitOfMeasureId ?? '',
         quantity: 1,
-        unitPrice: product.salePrice ?? 0,
+        unitPrice: (presentation ? presentation.salePrice : product.salePrice) ?? 0,
       });
       return;
     }
@@ -383,36 +620,298 @@ export class SalesOrderForm {
     control.setValue((Number(control.value) || 0) + 1);
   }
 
-  decrementProduct(product: Product) {
-    const index = this.itemIndexFor(product.id);
-    if (index === -1) return;
+  decrementProduct(product: Product, presentationId: string | null = null) {
+    const index = this.itemIndexFor(product.id, presentationId);
+    if (index !== -1) this.decrementLine(index);
+  }
 
+  incrementLine(index: number) {
+    const control = this.itemsArray.at(index).get('quantity')!;
+    control.setValue((Number(control.value) || 0) + 1);
+  }
+
+  decrementLine(index: number) {
     const control = this.itemsArray.at(index).get('quantity')!;
     const next = (Number(control.value) || 0) - 1;
     if (next <= 0) {
-      this.itemsArray.removeAt(index);
+      this.removeItem(index);
     } else {
       control.setValue(next);
     }
   }
 
+  // Enter en el buscador (o el lector de códigos, que termina con Enter): si el texto es el código
+  // de barras de un paquete, se agrega ese paquete; si coincide con el código de un producto, el producto.
+  onProductSearchEnter(event: Event) {
+    const code = this.productSearch().trim().toLowerCase();
+    if (!code) return;
+    for (const product of this.products()) {
+      const pack = this.presentationsFor(product).find(pr => pr.barcode?.toLowerCase() === code);
+      if (pack) {
+        event.preventDefault();
+        this.incrementProduct(product, pack.id);
+        this.productSearch.set('');
+        return;
+      }
+    }
+    const byCode = this.products().find(p => p.code.toLowerCase() === code);
+    if (byCode && this.presentationsFor(byCode).length === 0) {
+      event.preventDefault();
+      this.incrementProduct(byCode);
+      this.productSearch.set('');
+    }
+  }
+
+  // Tocar un producto con presentaciones abre sus chips; sin presentaciones, se agrega directo.
+  onProductTap(product: Product) {
+    if (this.presentationsFor(product).length === 0) {
+      this.incrementProduct(product);
+      return;
+    }
+    this.expandedProductId.update(id => (id === product.id ? null : product.id));
+  }
+
+  // Cantidad total del producto en el carrito (todas sus presentaciones), para el contador de la fila.
+  productCartCount(product: Product): number {
+    return this.itemsArray.controls.reduce((sum: number, g, i) => {
+      const v = this.lineValue(i);
+      return !v.comboPromotionId && v.productId === product.id ? sum + (Number(v.quantity) || 0) : sum;
+    }, 0);
+  }
+
+  addCombo(combo: Promotion) {
+    const index = this.itemsArray.controls.findIndex(g => g.get('comboPromotionId')!.value === combo.id);
+    if (index !== -1) {
+      this.incrementLine(index);
+      return;
+    }
+    this.addItem({ productId: '', comboPromotionId: combo.id, unitOfMeasureId: '', quantity: 1, unitPrice: combo.comboPrice ?? 0 });
+  }
+
+  comboComponents(combo: Promotion | undefined): string {
+    return (combo?.comboItems ?? [])
+      .map(c => {
+        const product = this.productFor(c.productId);
+        const name = c.productName ?? product?.name ?? 'Producto';
+        const presentation = c.presentationName ?? this.presentationFor(c.productId, c.presentationId)?.name;
+        return `${formatQuantity(c.quantity)} × ${name}${presentation ? ' (' + presentation + ')' : ''}`;
+      })
+      .join(' + ');
+  }
+
   removeItem(index: number) {
+    const key = this.lineValue(index).key;
+    if (this.discountEditorKey() === key) this.discountEditorKey.set(null);
     this.itemsArray.removeAt(index);
   }
 
-  lineTotal(index: number): number {
-    const group = this.itemsArray.at(index);
-    const quantity = Number(group.get('quantity')!.value) || 0;
-    const unitPrice = Number(group.get('unitPrice')!.value) || 0;
-    return quantity * unitPrice;
+  lineName(index: number): string {
+    const v = this.lineValue(index);
+    if (v.comboPromotionId) return this.comboFor(v.comboPromotionId)?.name ?? this.quoteLine(v.key)?.promotionName ?? 'Combo';
+    return this.productFor(v.productId)?.name ?? this.quoteLine(v.key)?.productName ?? '—';
   }
 
+  // "Paquete x6 · 1 × Bs 54,00" — el precio de lista viene de la cotización si ya llegó.
+  lineDetail(index: number): string {
+    const v = this.lineValue(index);
+    const q = this.quoteLine(v.key);
+    if (v.comboPromotionId) {
+      const combo = this.comboFor(v.comboPromotionId);
+      return `${formatQuantity(Number(v.quantity) || 0)} × ${formatMoney(combo?.comboPrice ?? (q ? q.lineTotal / (Number(v.quantity) || 1) : 0))}`;
+    }
+    const presentation = this.presentationFor(v.productId, v.presentationId);
+    const unit = q?.listPrice ?? (Number(v.unitPrice) || 0);
+    const name = presentation?.name ?? q?.presentationName ?? (this.hasPresentationsInLine(index) ? 'Unidad' : null);
+    return `${name ? name + ' · ' : ''}${formatQuantity(Number(v.quantity) || 0)} × ${formatMoney(unit)}`;
+  }
+
+  // --- Cotización ---
+  private quoteLinesByKey = computed(() => {
+    const byKey = new Map<string, QuoteLine>();
+    for (const line of this.quote()?.lines ?? []) byKey.set(line.key, line);
+    return byKey;
+  });
+
+  quoteLine(key: string): QuoteLine | undefined {
+    return this.quoteLinesByKey().get(key);
+  }
+
+  linePromotion(index: number): { name: string; amount: number } | null {
+    const q = this.quoteLine(this.lineValue(index).key);
+    if (!q || !q.promotionDiscount || this.isCombo(index)) return null;
+    return { name: q.promotionName ?? 'Promoción', amount: q.promotionDiscount };
+  }
+
+  lineManualDiscount(index: number): number {
+    const q = this.quoteLine(this.lineValue(index).key);
+    if (q) return q.manualDiscount ?? 0;
+    return this.localManualDiscount(index);
+  }
+
+  private localManualDiscount(index: number): number {
+    const v = this.lineValue(index);
+    const value = Number(v.manualDiscountValue) || 0;
+    if (!v.manualDiscountKind || value <= 0) return 0;
+    const gross = (Number(v.quantity) || 0) * (Number(v.unitPrice) || 0);
+    return roundMoney(Math.min(gross, v.manualDiscountKind === 'Percent' ? (gross * value) / 100 : value));
+  }
+
+  // Total de la línea: el de la cotización si llegó; si no, el cálculo local de siempre.
+  lineTotal(index: number): number {
+    const v = this.lineValue(index);
+    const q = this.quoteLine(v.key);
+    if (q) return q.lineTotal;
+    if (v.comboPromotionId) return (Number(v.quantity) || 0) * (this.comboFor(v.comboPromotionId)?.comboPrice ?? 0);
+    const quantity = Number(v.quantity) || 0;
+    const unitPrice = Number(v.unitPrice) || 0;
+    return Math.max(0, quantity * unitPrice - this.localManualDiscount(index));
+  }
+
+  // Suma de las líneas ya con sus rebajas (promoción y descuento manual).
   subtotal(): number {
-    return this.itemsArray.controls.reduce((sum: number, group) => {
-      const quantity = Number(group.get('quantity')!.value) || 0;
-      const unitPrice = Number(group.get('unitPrice')!.value) || 0;
-      return sum + quantity * unitPrice;
-    }, 0);
+    return roundMoney(this.itemsArray.controls.reduce((sum: number, _g, i) => sum + this.lineTotal(i), 0));
+  }
+
+  // Precio manual (solo Admin): marcar la línea para mandar unitPrice.
+  // Producto sin precio de venta (vendido suelto): cualquiera puede escribir el precio, como antes
+  // (FR-034). Las presentaciones siempre traen su propio precio.
+  lineNeedsPrice(index: number): boolean {
+    const v = this.itemsArray.at(index)?.getRawValue();
+    if (!v || v.presentationId) return false;
+    return this.products().find(p => p.id === v.productId)?.salePrice == null;
+  }
+
+  onUnitPriceInput(index: number) {
+    this.itemsArray.at(index).get('priceEdited')!.setValue(true);
+  }
+
+  // --- Descuento manual por línea (monto o %) ---
+  openDiscountEditor(index: number) {
+    const v = this.lineValue(index);
+    if (this.discountEditorKey() === v.key) {
+      this.discountEditorKey.set(null);
+      return;
+    }
+    this.discountDraftKind.set(v.manualDiscountKind ?? 'Percent');
+    this.discountDraftValue.set(v.manualDiscountValue ? String(v.manualDiscountValue).replace('.', ',') : '');
+    this.discountDraftError.set(null);
+    this.discountEditorKey.set(v.key);
+  }
+
+  setDiscountDraftKind(kind: ManualDiscountKind) {
+    this.discountDraftKind.set(kind);
+    this.discountDraftError.set(null);
+  }
+
+  onDiscountDraftInput(event: Event) {
+    this.discountDraftValue.set((event.target as HTMLInputElement).value);
+    if (this.discountDraftError()) this.discountDraftError.set(null);
+  }
+
+  applyDiscount(index: number) {
+    const value = parseDecimal(this.discountDraftValue());
+    const kind = this.discountDraftKind();
+    if (value == null || value < 0) {
+      this.discountDraftError.set('Escribe un número, por ejemplo 5 o 2,50.');
+      return;
+    }
+    const v = this.lineValue(index);
+    const gross = (Number(v.quantity) || 0) * (this.quoteLine(v.key)?.listPrice ?? (Number(v.unitPrice) || 0));
+    if (kind === 'Percent' && value > 100) {
+      this.discountDraftError.set('El porcentaje no puede pasar de 100 %.');
+      return;
+    }
+    if (kind === 'Amount' && gross > 0 && value > gross) {
+      this.discountDraftError.set(`No puede ser mayor que ${formatMoney(gross)}.`);
+      return;
+    }
+    // Ventas tiene tope; Admin no (FR-034). El servidor lo vuelve a validar.
+    if (!this.isAdmin()) {
+      const percent = kind === 'Percent' ? value : gross > 0 ? (value / gross) * 100 : 0;
+      if (percent > this.maxManualDiscountPercent() + 0.0001) {
+        this.discountDraftError.set(`Máximo ${formatQuantity(this.maxManualDiscountPercent())} % para tu rol.`);
+        return;
+      }
+    }
+    const group = this.itemsArray.at(index);
+    group.patchValue({ manualDiscountKind: value > 0 ? kind : null, manualDiscountValue: value > 0 ? value : null });
+    this.discountEditorKey.set(null);
+  }
+
+  removeDiscount(index: number) {
+    this.itemsArray.at(index).patchValue({ manualDiscountKind: null, manualDiscountValue: null });
+    if (this.discountEditorKey() === this.lineValue(index).key) this.discountEditorKey.set(null);
+  }
+
+  hasManualDiscount(index: number): boolean {
+    const v = this.lineValue(index);
+    return !!v.manualDiscountKind && (Number(v.manualDiscountValue) || 0) > 0;
+  }
+
+  private itemRequests(): SaleItemRequest[] {
+    return (this.itemsArray.getRawValue() as ItemFormValue[]).map((item, index) => {
+      if (item.comboPromotionId) {
+        return { key: item.key, comboPromotionId: item.comboPromotionId, quantity: Number(item.quantity) || 0 };
+      }
+      const request: SaleItemRequest = {
+        key: item.key,
+        // En alta no se manda id — solo en edición (id presente = actualiza, null = línea nueva).
+        ...(this.isEditMode ? { id: item.id ?? null } : {}),
+        productId: item.productId,
+        presentationId: item.presentationId ?? null,
+        variantId: null,
+        unitOfMeasureId: item.unitOfMeasureId || null,
+        quantity: Number(item.quantity) || 0,
+      };
+      if (item.manualDiscountKind && (Number(item.manualDiscountValue) || 0) > 0) {
+        request.manualDiscount = { kind: item.manualDiscountKind, value: Number(item.manualDiscountValue) };
+      }
+      // Precio manual: solo Admin y solo si lo cambió (si no, manda el servidor con sus promociones).
+      if ((this.isAdmin() && item.priceEdited) || this.lineNeedsPrice(index)) request.unitPrice = Number(item.unitPrice) || 0;
+      return request;
+    });
+  }
+
+  private buildQuoteRequest() {
+    return {
+      items: this.itemRequests(),
+      discount: Number(this.form.controls.discount.value) || 0,
+      ...this.resolveFreight(),
+    };
+  }
+
+  private quoteErrorMessage(err: HttpErrorResponse): string {
+    if (err.error?.code === 'ManualDiscountLimitExceeded' || err.status === 422) {
+      return typeof err.error?.error === 'string' ? err.error.error : `Máximo ${formatQuantity(this.maxManualDiscountPercent())} % de descuento para tu rol.`;
+    }
+    if (typeof err.error?.error === 'string') return err.error.error;
+    return 'No se pudo calcular el total. Revisa tu conexión: no se puede confirmar hasta que se calcule.';
+  }
+
+  retryQuote() {
+    this.quote$.next();
+  }
+
+  // La cotización falló (no por falta del endpoint): no se confirma con un total que no es el real.
+  quoteBlocksConfirm(): boolean {
+    return !!this.quoteError() && !this.quoteUnavailable;
+  }
+
+  // --- Caja ---
+  // Hay que abrir caja para cobrar algo ahora (la venta a crédito no la necesita).
+  needsCashToCharge(): boolean {
+    if (!this.usesCashRegister() || !this.showPayment()) return false;
+    if (this.currentCash() !== null) return false;
+    return this.paidNow() > 0;
+  }
+
+  openCashDialog() {
+    this.openCash()?.show();
+  }
+
+  setAutoPrint(value: boolean) {
+    this.autoPrintTicket.set(value);
+    writeAutoPrint(value);
   }
 
   // Inventario: el cliente se lo lleva (None) o se le envía; el costo de envío, si hay, se suma al total.
@@ -489,8 +988,19 @@ export class SalesOrderForm {
   }
 
   total(): number {
+    const q = this.quote();
+    if (q) return q.total;
     const discount = Number(this.form.controls.discount.value) || 0;
     return Math.max(0, this.subtotal() - discount + this.freight());
+  }
+
+  // Rebajas automáticas y manuales de todo el carrito (resumen).
+  promotionDiscountTotal(): number {
+    return this.quote()?.promotionDiscountTotal ?? 0;
+  }
+
+  manualDiscountTotal(): number {
+    return this.quote()?.manualDiscountTotal ?? this.itemsArray.controls.reduce((sum: number, _g, i) => sum + this.localManualDiscount(i), 0);
   }
 
   submit() {
@@ -506,28 +1016,34 @@ export class SalesOrderForm {
       return;
     }
 
+    if (this.quoteBlocksConfirm()) {
+      this.errorMessage.set(this.quoteError());
+      return;
+    }
+
+    if (this.needsCashToCharge()) {
+      this.openCashDialog();
+      return;
+    }
+
     const value = this.form.getRawValue();
     this.errorMessage.set(null);
     this.submitting.set(true);
 
     const payload: SaveSalesOrderRequest = {
-      date: value.date!,
+      // Venta directa: la fecha la deriva el servidor de soldAt (zona de la empresa).
+      // Pedido: se mantiene editable.
+      ...(this.isDirectSale() ? {} : { date: value.date! }),
       warehouseId: null,
       customerId: value.customerId!,
       discount: value.discount ?? 0,
       ...this.resolveFreight(),
       transporterId: value.transporterId || null,
       notes: value.notes || null,
-      items: (value.items as unknown as ItemFormValue[]).map(item => ({
-        // En alta no se manda id — solo en edición (id presente = actualiza, null = línea nueva).
-        ...(this.isEditMode ? { id: item.id ?? null } : {}),
-        productId: item.productId,
-        variantId: null,
-        unitOfMeasureId: item.unitOfMeasureId || null,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-      })),
+      items: this.itemRequests(),
       ...(this.isDirectSale() ? { dispatchNow: true } : {}),
+      // El servidor vuelve a cotizar; si su total difiere, responde priceChanged (SC-005).
+      ...(this.quote() && !this.quotePending() ? { expectedTotal: this.quote()!.total } : {}),
     };
 
     const request = this.isEditMode
@@ -551,8 +1067,13 @@ export class SalesOrderForm {
             .subscribe({
               next: () => this.finishSave(order, paid),
               // La venta ya existe: no se repite, solo se avisa que falta registrar el pago.
-              error: () => {
-                this.toast.error('La venta se guardó, pero no se pudo registrar el pago. Regístralo desde el detalle.');
+              error: (err: HttpErrorResponse) => {
+                if (err.status === 409 && err.error?.code === 'CashSessionRequired') {
+                  this.cashSessions.loadCurrent().subscribe({ error: () => {} });
+                  this.toast.error('La venta se guardó, pero no tienes caja abierta. Abre tu caja y registra el cobro desde el detalle.');
+                } else {
+                  this.toast.error('La venta se guardó, pero no se pudo registrar el pago. Regístralo desde el detalle.');
+                }
                 this.router.navigate(['/sales'], { queryParams: { view: order.id } });
               },
             });
@@ -575,10 +1096,16 @@ export class SalesOrderForm {
     else if (this.isFactory()) message = 'Pedido guardado.';
     else {
       const what = order.status === 'Dispatched' ? 'Venta registrada' : order.freightType !== 'None' ? 'Venta guardada, por enviar' : 'Pedido guardado';
-      message = !this.showPayment() ? `${what}.` : debt <= 0 ? `${what} y pagada.` : `${what}. Queda debiendo Bs ${debt.toFixed(2)}.`;
+      message = !this.showPayment() ? `${what}.` : debt <= 0 ? `${what} y pagada.` : `${what}. Queda debiendo ${formatMoney(debt)}.`;
+    }
+    if (order.priceChanged) {
+      // El carrito estaba desactualizado (ej. venció una oferta): se guardó con el precio real.
+      this.toast.error(`Los precios cambiaron: la venta se guardó por ${formatMoney(total)}.`);
     }
     this.toast.success(message);
-    this.router.navigate(['/sales'], { queryParams: { view: order.id } });
+    // Después de cobrar, el detalle tiene "Imprimir ticket"; con "imprimir siempre", sale solo.
+    const print = paid > 0 && this.autoPrintTicket() ? { print: 'ticket' } : {};
+    this.router.navigate(['/sales'], { queryParams: { view: order.id, ...print } });
   }
 
   private mapError(err: HttpErrorResponse): string {
