@@ -1,0 +1,115 @@
+@let r = report();
+@let s = r.session;
+@let sum = summary();
+<app-print-document format="ticket80">
+  <div class="cash-closing text-black">
+    <!-- Encabezado de empresa (en A4 con logo) -->
+    <header class="mb-2 text-center">
+      @if (r.company.logoUrl) {
+        <img [src]="r.company.logoUrl" alt="" class="closing-logo mx-auto mb-1 h-12 w-auto object-contain">
+      }
+      <p class="font-bold uppercase">{{ r.company.name }}</p>
+      @if (r.company.taxId || r.company.address) {
+        <p>
+          @if (r.company.taxId) { NIT {{ r.company.taxId }} }
+          @if (r.company.taxId && r.company.address) { · }
+          @if (r.company.address) { {{ r.company.address }} }
+        </p>
+      }
+      <p class="mt-1 font-bold">── CIERRE DE CAJA #{{ s.number }} ──</p>
+    </header>
+
+    <div class="print-combined">
+      <!-- Columna 1: datos, ventas y cobros -->
+      <section>
+        <dl>
+          <div class="flex justify-between gap-2"><dt>Cajero:</dt><dd class="text-right">{{ cashier() }}</dd></div>
+          <div class="flex justify-between gap-2"><dt>Apertura:</dt><dd class="text-right">{{ dateTime(s.openedAt) }}</dd></div>
+          <div class="flex justify-between gap-2"><dt>Cierre:</dt><dd class="text-right">{{ s.closedAt ? dateTime(s.closedAt) : 'Abierta' }}</dd></div>
+          @if (closedBy() && closedBy() !== cashier()) {
+            <div class="flex justify-between gap-2"><dt>Cerró:</dt><dd class="text-right">{{ closedBy() }}</dd></div>
+          }
+        </dl>
+
+        <hr class="my-1.5 border-dashed border-black">
+
+        @if (!sum || sum.salesCount === 0) {
+          <p>Sin ventas en esta caja</p>
+        } @else {
+          <dl>
+            <div class="flex justify-between gap-2"><dt>Ventas ({{ sum.salesCount }})</dt><dd class="text-right whitespace-nowrap">{{ money(sum.salesTotal) }}</dd></div>
+            @if (sum.promotionDiscountTotal > 0) {
+              <div class="flex justify-between gap-2 pl-2"><dt>Promociones</dt><dd class="text-right whitespace-nowrap">{{ money(-sum.promotionDiscountTotal) }}</dd></div>
+            }
+            @if (sum.manualDiscountTotal > 0) {
+              <div class="flex justify-between gap-2 pl-2"><dt>Desc. manual</dt><dd class="text-right whitespace-nowrap">{{ money(-sum.manualDiscountTotal) }}</dd></div>
+            }
+            @if (sum.orderDiscountTotal > 0) {
+              <div class="flex justify-between gap-2 pl-2"><dt>Desc. de venta</dt><dd class="text-right whitespace-nowrap">{{ money(-sum.orderDiscountTotal) }}</dd></div>
+            }
+            <div class="flex justify-between gap-2"><dt>Ventas a crédito</dt><dd class="text-right whitespace-nowrap">{{ money(sum.creditSalesTotal) }}</dd></div>
+          </dl>
+        }
+
+        <hr class="my-1.5 border-dashed border-black">
+
+        <p class="font-bold">COBROS</p>
+        @if (payments().length === 0) {
+          <p>Sin cobros</p>
+        } @else {
+          <dl>
+            @for (p of payments(); track p.methodId) {
+              <div class="flex justify-between gap-2">
+                <dt>{{ methodLabel(p.methodType, p.methodName) }} ({{ p.count }})</dt>
+                <dd class="text-right whitespace-nowrap">{{ money(p.amount) }}</dd>
+              </div>
+            }
+          </dl>
+        }
+
+        <hr class="my-1.5 border-dashed border-black">
+
+        <dl>
+          <div class="flex justify-between gap-2"><dt>Efectivo inicial</dt><dd class="text-right whitespace-nowrap">{{ money(sum?.openingAmount ?? s.openingAmount) }}</dd></div>
+          <div class="flex justify-between gap-2"><dt>Efectivo esperado</dt><dd class="text-right whitespace-nowrap">{{ money(s.expectedCash ?? sum?.expectedCash) }}</dd></div>
+          <div class="flex justify-between gap-2"><dt>Efectivo contado</dt><dd class="text-right whitespace-nowrap">{{ s.countedCash != null ? money(s.countedCash) : '—' }}</dd></div>
+          @if (difference(); as d) {
+            <div class="flex justify-between gap-2 font-bold">
+              <dt>{{ d.ticketLabel }}</dt>
+              <dd class="text-right whitespace-nowrap">{{ d.tone === 'even' ? '' : money(d.amount) }}</dd>
+            </div>
+          }
+        </dl>
+        @if (s.closingNotes) {
+          <p class="mt-1 break-words">Nota: {{ s.closingNotes }}</p>
+        }
+      </section>
+
+      <!-- Columna 2: productos más vendidos y firmas -->
+      <section>
+        @if (sum && sum.topProducts.length > 0) {
+          <hr class="closing-sep-ticket my-1.5 border-dashed border-black">
+          <p class="font-bold">PRODUCTOS MÁS VENDIDOS</p>
+          <table class="w-full border-collapse">
+            <tbody>
+              @for (t of sum.topProducts; track $index) {
+                <tr class="align-top">
+                  <td class="pr-1 break-words">{{ t.productName }}@if (t.presentationName) { {{ t.presentationName }} }</td>
+                  <td class="px-1 text-right whitespace-nowrap">{{ qty(t.quantity) }}</td>
+                  <td class="text-right whitespace-nowrap">{{ money(t.total) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+
+        <p class="mt-2">Impreso {{ dateTime(r.printedAt) }}</p>
+
+        <div class="mt-10 grid grid-cols-2 gap-4 text-center">
+          <div><div class="border-t border-black"></div><p class="mt-0.5">Cajero</p></div>
+          <div><div class="border-t border-black"></div><p class="mt-0.5">Supervisor</p></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</app-print-document>

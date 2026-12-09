@@ -16,6 +16,16 @@ export interface CompanySettings {
   includeProductCode: boolean; // default false.
   // Landing pública de la empresa (PATCH /platform/companies/{id}/storefront).
   hasPublicStorefront: boolean;
+  // 002: zona horaria IANA de la empresa (por defecto "America/La_Paz"). "Hoy", los
+  // filtros por fecha y la hora de venta se muestran en esta zona, no en la del navegador.
+  timeZone: string;
+  // Caja por usuario (apertura y arqueo). Apagada por defecto; se activa en "Mi empresa".
+  usesCashRegister: boolean;
+  // Tope del descuento manual por línea para Ventas (Assistant), 0–100. Por defecto 10.
+  maxManualDiscountPercent: number;
+  // Vende en paquete, caja o docena (cerveza, gaseosas, abarrotes). Apagado: el alta de
+  // producto no ofrece paquetes (ropa, balones…). Por defecto false.
+  sellsInPacks?: boolean;
 }
 
 export interface CompanyProfile {

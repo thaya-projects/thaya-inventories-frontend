@@ -69,6 +69,8 @@ export interface DashboardResponse {
   pendingDispatch: DashboardPendingDispatchItem[];
   pendingReceive: DashboardPendingReceiveItem[];
   recentPayments: DashboardRecentPayment[];
+  // 002 — solo para quien cobra (caja por usuario activa); null si no tiene caja abierta.
+  currentCashSession?: { id: string; number: number; openedAt: string; cashExpected: number } | null;
 }
 
 export interface DashboardFilters {

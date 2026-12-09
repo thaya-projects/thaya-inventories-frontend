@@ -1,0 +1,110 @@
+<div class="mb-6">
+  <h1 class="text-2xl font-bold text-gr-text">Cierres de caja</h1>
+  <p class="mt-1 text-gr-sub">Las cajas de todo el equipo, con la diferencia del arqueo.</p>
+</div>
+
+<search class="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center">
+  <div class="flex flex-wrap gap-2">
+    @for (f of [{ v: 'all', t: 'Todas' }, { v: 'Open', t: 'Abiertas' }, { v: 'Closed', t: 'Cerradas' }]; track f.v) {
+      <button
+        type="button" (click)="setStatus($any(f.v))" [attr.aria-pressed]="statusFilter() === f.v"
+        class="cursor-pointer rounded-sm px-3.5 py-2 text-sm font-medium transition-colors"
+        [class]="statusFilter() === f.v ? 'bg-gr-primary-dark text-gr-primary-lite' : 'text-gr-sub hover:bg-gr-bg'"
+      >
+        {{ f.t }}
+      </button>
+    }
+  </div>
+  <div class="flex flex-col gap-3 sm:flex-row lg:ml-auto">
+    <label class="sr-only" for="cash-filter-user">Cajero</label>
+    <select
+      id="cash-filter-user" (change)="onUserChange($event)" [value]="userFilter()"
+      class="rounded-md border border-gr-border bg-gr-surface px-3 py-2 text-sm text-gr-text transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+    >
+      <option value="">Todos los cajeros</option>
+      @for (u of cashiers(); track u.id) {
+        <option [value]="u.id">{{ u.fullName }}</option>
+      }
+    </select>
+    <app-date-range-field class="sm:w-80" inputId="cash-filter-dates" placeholder="Cualquier fecha" [from]="fromControl" [to]="toControl" />
+  </div>
+</search>
+
+@if (selectedId(); as id) {
+  <app-cash-session-detail-modal [sessionId]="id" [autoPrint]="autoPrint()" (close)="closeDetail()" (updated)="onUpdated()" />
+}
+
+@if (errorMessage()) {
+  <div class="mb-6 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger" role="alert">{{ errorMessage() }}</div>
+}
+
+@if (loading()) {
+  <p class="text-gr-sub">Cargando cierres…</p>
+} @else {
+  <app-data-table
+    [columns]="columns()"
+    [rows]="sessions()"
+    [serverSide]="true"
+    [currentPage]="page()"
+    [totalItems]="totalCount()"
+    [pageSize]="pageSize()"
+    (pageChange)="onPageChange($event)"
+    (pageSizeChange)="onPageSizeChange($event)"
+    emptyMessage="No hay cajas con estos filtros."
+  />
+}
+
+<ng-template #numberTpl let-s>
+  <span class="tabular-nums">{{ s.number }}</span>
+</ng-template>
+
+<ng-template #userTpl let-s>
+  <span class="block max-w-48 truncate">{{ s.userName ?? '—' }}</span>
+</ng-template>
+
+<ng-template #openedTpl let-s>
+  <span class="whitespace-nowrap tabular-nums">{{ s.openedAt | localDateTime: 'date' }} <span class="text-gr-sub">{{ s.openedAt | localDateTime: 'time' }}</span></span>
+</ng-template>
+
+<ng-template #closedTpl let-s>
+  @if (s.closedAt) {
+    <span class="whitespace-nowrap tabular-nums">{{ s.closedAt | localDateTime: 'date' }} <span class="text-gr-sub">{{ s.closedAt | localDateTime: 'time' }}</span></span>
+  } @else {
+    <span class="text-gr-sub">—</span>
+  }
+</ng-template>
+
+<ng-template #expectedTpl let-s>
+  <span class="block text-right whitespace-nowrap tabular-nums">{{ s.expectedCash != null ? (s.expectedCash | money) : '—' }}</span>
+</ng-template>
+
+<ng-template #countedTpl let-s>
+  <span class="block text-right whitespace-nowrap tabular-nums">{{ s.countedCash != null ? (s.countedCash | money) : '—' }}</span>
+</ng-template>
+
+<ng-template #differenceTpl let-s>
+  @if (difference(s); as d) {
+    <span class="block text-right font-semibold whitespace-nowrap tabular-nums" [class]="d.textClass">{{ d.label }}</span>
+  } @else {
+    <span class="block text-right text-gr-sub">—</span>
+  }
+</ng-template>
+
+<ng-template #statusTpl let-s>
+  <div class="flex flex-wrap items-center gap-1.5">
+    @if (s.status === 'Open') {
+      <span class="rounded-full bg-gr-success-bg px-2.5 py-0.5 text-xs font-medium text-gr-success">Abierta</span>
+      @if (openTooLong(s)) {
+        <span class="rounded-full bg-gr-warning-bg px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-gr-warning">Abierta {{ elapsed(s.openedAt) }}</span>
+      }
+    } @else {
+      <span class="rounded-full bg-gr-bg px-2.5 py-0.5 text-xs font-medium text-gr-sub">Cerrada</span>
+    }
+  </div>
+</ng-template>
+
+<ng-template #actionsTpl let-s>
+  <div class="flex justify-end">
+    <button type="button" (click)="openDetail(s)" class="cursor-pointer text-sm font-medium text-gr-primary transition hover:text-gr-gold">Ver</button>
+  </div>
+</ng-template>

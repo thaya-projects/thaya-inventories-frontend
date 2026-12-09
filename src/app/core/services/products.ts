@@ -1,7 +1,7 @@
 import { ImportProductItem, ImportProductsResult, ProductImportPreview } from '../models/product-import.model';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, map } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   CreateProductRequest,
@@ -9,6 +9,9 @@ import {
   Product,
   ProductKardex,
   ProductListFilters,
+  ProductLookupResult,
+  ProductPresentation,
+  SavePresentationRequest,
   UpdateProductRequest,
 } from '../models/product.model';
 import { PagedResult } from '../models/paged-result.model';
@@ -72,6 +75,31 @@ export class ProductsService {
   // anterior solo (lo resuelve el backend, no hay que gestionarlo acá).
   feature(id: string): Observable<void> {
     return this.http.patch<void>(`${BASE_URL}/${id}/feature`, null);
+  }
+
+  // --- 002: presentaciones (paquete, caja…) ---
+  listPresentations(productId: string): Observable<ProductPresentation[]> {
+    return this.http
+      .get<ProductPresentation[] | { items: ProductPresentation[] }>(`${BASE_URL}/${productId}/presentations`)
+      .pipe(map(res => (Array.isArray(res) ? res : (res?.items ?? []))));
+  }
+
+  createPresentation(productId: string, body: SavePresentationRequest): Observable<ProductPresentation> {
+    return this.http.post<ProductPresentation>(`${BASE_URL}/${productId}/presentations`, body);
+  }
+
+  updatePresentation(productId: string, presentationId: string, body: SavePresentationRequest): Observable<ProductPresentation> {
+    return this.http.put<ProductPresentation>(`${BASE_URL}/${productId}/presentations/${presentationId}`, body);
+  }
+
+  // Borrado lógico: las ventas y compras viejas conservan su copia.
+  deletePresentation(productId: string, presentationId: string): Observable<void> {
+    return this.http.delete<void>(`${BASE_URL}/${productId}/presentations/${presentationId}`);
+  }
+
+  // Busca el código en el producto y en sus presentaciones.
+  lookup(barcode: string): Observable<ProductLookupResult> {
+    return this.http.get<ProductLookupResult>(`${BASE_URL}/lookup`, { params: new HttpParams().set('barcode', barcode) });
   }
 
   kardex(id: string, filters?: KardexFilters): Observable<ProductKardex> {

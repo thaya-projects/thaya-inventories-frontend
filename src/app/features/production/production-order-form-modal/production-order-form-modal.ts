@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { localToday, addMonthsToDateKey } from '../../../shared/local-date';
 import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Modal } from '../../../shared/modal/modal';
@@ -63,7 +64,7 @@ export class ProductionOrderFormModal implements OnInit {
   // trackear stock, pero no es materia prima.
   mpProducts = computed(() => this.products().filter(p => p.productType === 'RawMaterial'));
 
-  today = new Date().toISOString().slice(0, 10);
+  today = localToday(inject(CompanyContextService).timeZone());
 
   form = this.fb.group({
     lotCode: ['', Validators.maxLength(40)],
@@ -152,9 +153,8 @@ export class ProductionOrderFormModal implements OnInit {
     // Vencimiento = fecha de producción + vida útil del producto (en meses).
     // Si el producto no tiene vida útil configurada, lo carga el usuario a mano.
     if (product?.shelfLifeMonths) {
-      const base = this.form.controls.date.value ? new Date(`${this.form.controls.date.value}T00:00:00`) : new Date();
-      base.setMonth(base.getMonth() + product.shelfLifeMonths);
-      this.form.controls.expirationDate.setValue(base.toISOString().slice(0, 10));
+      const base = this.form.controls.date.value || this.today;
+      this.form.controls.expirationDate.setValue(addMonthsToDateKey(base, product.shelfLifeMonths));
     } else {
       this.form.controls.expirationDate.setValue('');
     }

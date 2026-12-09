@@ -25,6 +25,11 @@ export interface Payment {
   notes: string | null;
   createdAt: string;
   updatedAt: string | null;
+  // 002 — quién lo cobró y en qué caja (null en pagos antiguos).
+  createdById?: string | null;
+  createdByName?: string | null;
+  cashSessionId?: string | null;
+  cashSessionNumber?: number | null;
 }
 
 // Único punto de verdad para sourceType en pagos — usar esto en filtros,

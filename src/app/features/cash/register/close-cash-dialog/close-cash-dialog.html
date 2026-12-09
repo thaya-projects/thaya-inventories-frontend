@@ -1,0 +1,120 @@
+<dialog
+  #dialog
+  closedby="none"
+  [attr.aria-labelledby]="titleId"
+  (cancel)="onCancelEvent($event)"
+  (keydown.escape)="$event.stopPropagation()"
+  (close)="onClose()"
+  class="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg bg-gr-surface p-0 text-gr-text shadow-[0_16px_48px_rgb(29_43_31/0.22)]"
+>
+  <form (submit)="$event.preventDefault(); submit(true)" class="p-6">
+    <h1 [id]="titleId" class="text-lg font-semibold text-gr-text">Cerrar caja</h1>
+    @if (session(); as s) {
+      <p class="mt-1 text-sm text-gr-sub">
+        Caja #{{ s.number }}@if (s.userName) { · {{ s.userName }} }
+        @if (expectedCash() != null) {
+          · Esperado <span class="font-semibold text-gr-text tabular-nums">{{ expectedCash() | money }}</span>
+        }
+      </p>
+    }
+
+    <label [for]="countedId" class="mt-5 mb-1.5 block text-sm font-medium text-gr-text">Efectivo contado (Bs)</label>
+    <input
+      #countedField
+      [id]="countedId"
+      name="countedCash"
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      enterkeyhint="done"
+      autofocus
+      placeholder="0,00"
+      [value]="counted()"
+      (input)="onCountedInput($event)"
+      (blur)="countedTouched.set(true)"
+      [attr.aria-invalid]="error() || (countedTouched() && countedInvalid()) ? 'true' : null"
+      class="w-full rounded-md border bg-gr-surface px-4 py-3 text-right text-xl font-semibold text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+      [class]="error() || (countedTouched() && countedInvalid()) ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+    >
+
+    <!-- La diferencia, grande y en vivo. Color + texto (nunca solo color). -->
+    <div class="mt-4 rounded-md border border-gr-border-lite px-4 py-3 text-center" aria-live="polite">
+      @if (difference(); as d) {
+        <p class="text-2xl leading-tight font-bold tabular-nums" [class]="d.textClass">{{ d.label }}</p>
+      } @else if (expectedCash() == null) {
+        <p class="text-sm text-gr-sub">No hay un esperado calculado para esta caja: la diferencia se calcula al cerrar.</p>
+      } @else if (countedTouched() && countedInvalid()) {
+        <p class="text-sm text-gr-danger">Escribe un monto válido, por ejemplo 790 o 1.250,50.</p>
+      } @else {
+        <p class="text-sm text-gr-sub">Escribe lo contado para ver si cuadra.</p>
+      }
+    </div>
+
+    <label [for]="notesId" class="mt-4 mb-1.5 block text-sm font-medium text-gr-text">
+      Nota
+      @if (difference()?.tone === 'even' || !difference()) { <span class="font-normal text-gr-sub">(opcional)</span> }
+    </label>
+    <textarea
+      [id]="notesId"
+      name="notes"
+      rows="2"
+      maxlength="500"
+      placeholder="¿Qué pasó?"
+      [value]="notes()"
+      (input)="onNotesInput($event)"
+      [attr.aria-describedby]="notesHelpId"
+      [required]="difference() != null && difference()!.tone !== 'even'"
+      class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2.5 text-sm text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+    ></textarea>
+    <p [id]="notesHelpId" class="mt-1 min-h-4 text-xs" [class]="needsNote() ? 'text-gr-warning' : 'text-gr-sub'">
+      @if (needsNote()) {
+        Hay diferencia: explica qué pasó para poder cerrar.
+      } @else {
+        {{ notes().length }}/500
+      }
+    </p>
+
+    @if (error()) {
+      <p class="mt-3 rounded-md bg-gr-danger-bg px-3.5 py-2.5 text-sm text-gr-danger" role="alert">{{ error() }}</p>
+    }
+
+    <!-- Aviso de descarte: el espacio queda reservado (visibility) para que nada se mueva bajo el puntero. -->
+    <p
+      [id]="discardMsgId"
+      class="mt-4 text-sm text-gr-warning"
+      [style.visibility]="confirmingDiscard() ? 'visible' : 'hidden'"
+    >
+      Escribiste datos. ¿Salir sin cerrar la caja?
+    </p>
+
+    <div class="mt-2 flex flex-wrap items-center justify-end gap-2">
+      @if (confirmingDiscard()) {
+        <button
+          #discardButton
+          type="button" (click)="discard()" [attr.aria-describedby]="discardMsgId"
+          class="mr-auto cursor-pointer rounded-md px-3 py-2.5 text-sm font-medium text-gr-danger transition hover:bg-gr-danger-bg"
+        >
+          Salir sin cerrar
+        </button>
+      }
+      <button
+        type="button" (click)="confirmingDiscard() ? keepEditing() : requestCancel()"
+        class="cursor-pointer rounded-md px-3 py-2.5 text-sm font-medium text-gr-sub transition hover:bg-gr-bg hover:text-gr-text"
+      >
+        {{ confirmingDiscard() ? 'Seguir' : 'Cancelar' }}
+      </button>
+      <button
+        type="button" (click)="submit(false)" [disabled]="!canSubmit()"
+        class="cursor-pointer rounded-md border border-gr-border px-4 py-2.5 text-sm font-semibold text-gr-text transition hover:bg-gr-bg disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {{ submitting() === 'close' ? 'Cerrando…' : 'Solo cerrar' }}
+      </button>
+      <button
+        type="submit" [disabled]="!canSubmit()"
+        class="cursor-pointer rounded-md bg-gr-primary-dark px-4 py-2.5 text-sm font-semibold text-gr-primary-lite transition hover:bg-gr-primary disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {{ submitting() === 'print' ? 'Cerrando…' : 'Cerrar e imprimir' }}
+      </button>
+    </div>
+  </form>
+</dialog>

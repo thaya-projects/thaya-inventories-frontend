@@ -1,6 +1,19 @@
-<div class="mb-6">
-  <h1 class="text-2xl font-bold text-gr-text">Pagos</h1>
-  <p class="mt-1 text-gr-sub">Cobros y pagos de ventas y compras.</p>
+<div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <h1 class="text-2xl font-bold text-gr-text">Pagos</h1>
+    <p class="mt-1 text-gr-sub">Cobros y pagos de ventas y compras.</p>
+  </div>
+
+  <div role="group" aria-label="Período" class="flex flex-wrap gap-1 rounded-md border border-gr-border-lite bg-gr-surface p-1">
+    @for (option of periodOptions; track option.value) {
+      <button
+        type="button" (click)="setPeriod(option.value)" [attr.aria-pressed]="period() === option.value"
+        class="min-h-9 cursor-pointer rounded-sm px-3 text-sm font-medium text-gr-sub transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gr-primary aria-pressed:bg-gr-primary-dark aria-pressed:text-gr-primary-lite [@media(hover:hover)]:hover:bg-gr-bg [@media(hover:hover)]:hover:text-gr-text [@media(hover:hover)]:aria-pressed:hover:bg-gr-primary-dark [@media(hover:hover)]:aria-pressed:hover:text-gr-primary-lite"
+      >
+        {{ option.label }}
+      </button>
+    }
+  </div>
 </div>
 
 <div class="mb-4 flex flex-wrap gap-2">
@@ -85,12 +98,12 @@
     [pageSize]="pageSize()"
     (pageChange)="onPageChange($event)"
     (pageSizeChange)="onPageSizeChange($event)"
-    emptyMessage="No hay pagos registrados todavía."
+    [emptyMessage]="emptyMessage()"
   />
 }
 
 <ng-template #dateTpl let-p>
-  {{ p.createdAt | date: 'dd/MM/yyyy' }}
+  <span class="tabular-nums">{{ p.createdAt | localDateTime: dateFormat() }}</span>
 </ng-template>
 
 <ng-template #sourceTpl let-p>

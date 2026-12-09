@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, output, signal } from '@angular/core';
+import { localToday } from '../../../shared/local-date';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Modal } from '../../../shared/modal/modal';
@@ -59,7 +60,7 @@ export class MovementFormModal implements OnInit {
   blockedByMultiWarehouse = computed(() => this.companyContext.company()?.settings.usesMultiWarehouse === true);
   usesLots = computed(() => this.companyContext.company()?.settings.usesLots === true);
 
-  today = new Date().toISOString().slice(0, 10);
+  today = localToday(inject(CompanyContextService).timeZone());
 
   form = this.fb.group({
     date: [this.today, Validators.required],

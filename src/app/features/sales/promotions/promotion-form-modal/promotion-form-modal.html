@@ -1,0 +1,302 @@
+<app-modal [title]="isEdit() ? 'Editar promoción' : 'Nueva promoción'" size="lg" (close)="close.emit()">
+  @if (errorMessage()) {
+    <div role="alert" class="mb-5 rounded-md border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger">
+      {{ errorMessage() }}
+    </div>
+  }
+
+  @if (loading()) {
+    <div class="space-y-4" aria-hidden="true">
+      @for (i of [1, 2, 3]; track i) {
+        <div class="h-16 animate-pulse rounded-md bg-gr-border-lite"></div>
+      }
+    </div>
+    <p class="sr-only" role="status">Cargando…</p>
+  } @else {
+    <form (submit)="submit($event)" novalidate class="space-y-6">
+      <!-- 1. Tipo -->
+      <fieldset>
+        <legend class="mb-2 text-sm font-medium text-gr-text">¿Qué tipo de promoción?</legend>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          @for (opt of typeOptions; track opt.value) {
+            <label
+              class="cursor-pointer rounded-md border-2 px-4 py-3 transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gr-primary/40"
+              [class]="type() === opt.value ? 'border-gr-primary-dark bg-gr-primary-lite/30' : 'border-gr-border-lite hover:bg-gr-bg'"
+            >
+              <input
+                type="radio" name="promo-type" class="sr-only" [value]="opt.value"
+                [checked]="type() === opt.value" (change)="chooseType(opt.value)"
+                [attr.aria-invalid]="err('type') ? 'true' : null"
+              >
+              <span class="block font-medium text-gr-text">{{ opt.label }}</span>
+              <span class="block text-xs text-gr-sub">{{ opt.example }}</span>
+            </label>
+          }
+        </div>
+        @if (err('type'); as e) { <p class="mt-1.5 text-xs text-gr-danger">{{ e }}</p> }
+      </fieldset>
+
+      @if (type(); as t) {
+        <!-- 2. Nombre -->
+        <div>
+          <label for="promo-name" class="mb-1.5 block text-sm font-medium text-gr-text">Nombre <span class="font-normal text-gr-sub">(sale en el ticket)</span></label>
+          <input
+            id="promo-name" type="text" maxlength="80" autocomplete="off"
+            [placeholder]="t === 'Combo' ? 'Ej. Combo fin de semana' : t === 'QuantityDeal' ? 'Ej. 3x2 en Paquete x6' : 'Ej. Oferta de temporada'"
+            [value]="name()" (input)="name.set(val($event))"
+            [attr.aria-invalid]="err('name') ? 'true' : null" aria-describedby="promo-name-error"
+            class="w-full rounded-md border bg-gr-surface px-4 py-2.5 text-gr-text placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+            [class]="err('name') ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+          >
+          <p id="promo-name-error" class="mt-1.5 text-xs text-gr-danger" [class.hidden]="!err('name')">{{ err('name') }}</p>
+        </div>
+
+        <!-- 3. Campos del tipo -->
+        @if (t === 'Offer' || t === 'QuantityDeal') {
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-5">
+            <div class="sm:col-span-3">
+              <label for="promo-product" class="mb-1.5 block text-sm font-medium text-gr-text">Producto</label>
+              <app-product-picker inputId="promo-product" [selected]="product()" [invalid]="!!err('product')" (picked)="pickProduct($event)" />
+              @if (err('product'); as e) { <p class="mt-1.5 text-xs text-gr-danger">{{ e }}</p> }
+            </div>
+            <div class="sm:col-span-2">
+              <label for="promo-presentation" class="mb-1.5 block text-sm font-medium text-gr-text">Se vende en</label>
+              <select
+                id="promo-presentation" [disabled]="!product()"
+                (change)="presentationId.set(val($event) || null)"
+                class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2 text-sm text-gr-text transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 disabled:opacity-60"
+              >
+                <option value="" [selected]="!presentationId()">Unidad{{ product()?.salePrice != null ? ' · ' + (product()!.salePrice | money) : '' }}</option>
+                @for (p of presentationsFor(product()); track p.id) {
+                  <option [value]="p.id" [selected]="presentationId() === p.id">{{ p.name }} · {{ p.salePrice | money }}</option>
+                }
+              </select>
+              @if (targetListPrice() != null) {
+                <p class="mt-1.5 text-xs text-gr-sub">Precio normal: <span class="tabular-nums">{{ targetListPrice() | money }}</span></p>
+              }
+            </div>
+          </div>
+        }
+
+        @if (t === 'Offer') {
+          <fieldset>
+            <legend class="mb-2 text-sm font-medium text-gr-text">¿Cómo se rebaja?</legend>
+            <div class="inline-grid grid-cols-2 gap-1 rounded-lg bg-gr-bg p-1">
+              @for (k of [{ v: 'FixedPrice', t: 'Precio especial' }, { v: 'PercentOff', t: 'Porcentaje' }]; track k.v) {
+                <label
+                  class="flex h-9 cursor-pointer items-center justify-center rounded-md px-4 text-sm font-medium transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gr-primary/40"
+                  [class]="offerKind() === k.v ? 'bg-gr-surface text-gr-text shadow-[0_1px_3px_rgb(29_43_31/0.12)]' : 'text-gr-sub hover:text-gr-text'"
+                >
+                  <input type="radio" name="offer-kind" class="sr-only" [checked]="offerKind() === k.v" (change)="offerKind.set($any(k.v))">
+                  {{ k.t }}
+                </label>
+              }
+            </div>
+            <div class="mt-3">
+              <label for="offer-value" class="mb-1.5 block text-sm font-medium text-gr-text">
+                {{ offerKind() === 'PercentOff' ? 'Descuento (%)' : 'Precio de oferta (Bs)' }}
+              </label>
+              <input
+                id="offer-value" type="text" inputmode="decimal" autocomplete="off"
+                [placeholder]="offerKind() === 'PercentOff' ? '15' : '0,00'"
+                [value]="offerValue()" (input)="offerValue.set(val($event))"
+                [attr.aria-invalid]="err('value') ? 'true' : null" aria-describedby="offer-value-help"
+                class="w-40 rounded-md border bg-gr-surface px-4 py-2.5 text-right text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                [class]="err('value') ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+              >
+              <p id="offer-value-help" class="mt-1.5 text-xs" [class]="err('value') ? 'text-gr-danger' : offerWarning() ? 'text-gr-warning' : 'text-gr-sub'">
+                {{ err('value') ?? offerWarning() ?? (offerKind() === 'PercentOff' ? 'Se descuenta de cada unidad vendida.' : 'Lo que paga el cliente por unidad.') }}
+              </p>
+            </div>
+          </fieldset>
+        }
+
+        @if (t === 'QuantityDeal') {
+          <fieldset>
+            <legend class="mb-2 text-sm font-medium text-gr-text">¿Qué gana el cliente?</legend>
+            <div class="inline-grid grid-cols-2 gap-1 rounded-lg bg-gr-bg p-1">
+              @for (k of [{ v: 'BuyNPayM', t: 'Lleva N, paga M' }, { v: 'UnitPriceFromN', t: 'Precio desde N' }]; track k.v) {
+                <label
+                  class="flex h-9 cursor-pointer items-center justify-center rounded-md px-4 text-sm font-medium transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gr-primary/40"
+                  [class]="dealKind() === k.v ? 'bg-gr-surface text-gr-text shadow-[0_1px_3px_rgb(29_43_31/0.12)]' : 'text-gr-sub hover:text-gr-text'"
+                >
+                  <input type="radio" name="deal-kind" class="sr-only" [checked]="dealKind() === k.v" (change)="dealKind.set($any(k.v))">
+                  {{ k.t }}
+                </label>
+              }
+            </div>
+            <div class="mt-3 flex flex-wrap items-start gap-4">
+              <div>
+                <label for="deal-min" class="mb-1.5 block text-sm font-medium text-gr-text">{{ dealKind() === 'BuyNPayM' ? 'Lleva' : 'Desde' }}</label>
+                <input
+                  id="deal-min" type="text" inputmode="decimal" autocomplete="off" placeholder="3"
+                  [value]="minQuantity()" (input)="minQuantity.set(val($event))"
+                  [attr.aria-invalid]="err('minQuantity') ? 'true' : null" aria-describedby="deal-min-error"
+                  class="w-28 rounded-md border bg-gr-surface px-4 py-2.5 text-right text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                  [class]="err('minQuantity') ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+                >
+                <p id="deal-min-error" class="mt-1.5 max-w-40 text-xs text-gr-danger" [class.hidden]="!err('minQuantity')">{{ err('minQuantity') }}</p>
+              </div>
+              @if (dealKind() === 'BuyNPayM') {
+                <div>
+                  <label for="deal-pay" class="mb-1.5 block text-sm font-medium text-gr-text">Paga</label>
+                  <input
+                    id="deal-pay" type="text" inputmode="decimal" autocomplete="off" placeholder="2"
+                    [value]="payQuantity()" (input)="payQuantity.set(val($event))"
+                    [attr.aria-invalid]="err('payQuantity') ? 'true' : null" aria-describedby="deal-pay-error"
+                    class="w-28 rounded-md border bg-gr-surface px-4 py-2.5 text-right text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                    [class]="err('payQuantity') ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+                  >
+                  <p id="deal-pay-error" class="mt-1.5 max-w-56 text-xs text-gr-danger" [class.hidden]="!err('payQuantity')">{{ err('payQuantity') }}</p>
+                </div>
+              } @else {
+                <div>
+                  <label for="deal-price" class="mb-1.5 block text-sm font-medium text-gr-text">Precio por unidad (Bs)</label>
+                  <input
+                    id="deal-price" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"
+                    [value]="dealUnitPrice()" (input)="dealUnitPrice.set(val($event))"
+                    [attr.aria-invalid]="err('dealUnitPrice') ? 'true' : null" aria-describedby="deal-price-error"
+                    class="w-36 rounded-md border bg-gr-surface px-4 py-2.5 text-right text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                    [class]="err('dealUnitPrice') ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+                  >
+                  <p id="deal-price-error" class="mt-1.5 text-xs text-gr-danger" [class.hidden]="!err('dealUnitPrice')">{{ err('dealUnitPrice') }}</p>
+                </div>
+              }
+            </div>
+            <p class="mt-2 text-xs text-gr-sub">
+              @if (dealKind() === 'BuyNPayM') {
+                Ej. lleva 3, paga 2: cada 3 unidades, una sale gratis.
+              } @else {
+                Ej. desde 6 unidades, cada una a un precio menor.
+              }
+            </p>
+          </fieldset>
+        }
+
+        @if (t === 'Combo') {
+          <fieldset>
+            <legend class="mb-2 text-sm font-medium text-gr-text">Productos del combo</legend>
+            @if (comboLines().length) {
+              <ul class="mb-3 divide-y divide-gr-border-lite rounded-md border border-gr-border-lite">
+                @for (line of comboLines(); track line.uid; let i = $index) {
+                  <li class="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:flex-nowrap">
+                    <span class="min-w-0 flex-1 truncate text-sm font-medium text-gr-text" [title]="line.productName">{{ line.productName }}</span>
+                    <label class="sr-only" [for]="'combo-pres-' + line.uid">Presentación de {{ line.productName }}</label>
+                    <select
+                      [id]="'combo-pres-' + line.uid" (change)="updateLine(line.uid, { presentationId: val($event) || null })"
+                      class="w-40 rounded-md border border-gr-border bg-gr-surface px-2.5 py-1.5 text-sm text-gr-text transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                    >
+                      <option value="" [selected]="!line.presentationId">Unidad</option>
+                      @for (p of presentationsFor(line.product); track p.id) {
+                        <option [value]="p.id" [selected]="line.presentationId === p.id">{{ p.name }}</option>
+                      }
+                    </select>
+                    <label class="sr-only" [for]="'combo-qty-' + line.uid">Cantidad de {{ line.productName }}</label>
+                    <input
+                      [id]="'combo-qty-' + line.uid" type="text" inputmode="decimal" autocomplete="off"
+                      [value]="line.quantity" (input)="updateLine(line.uid, { quantity: val($event) })"
+                      class="w-16 rounded-md border border-gr-border bg-gr-surface px-2 py-1.5 text-right text-sm text-gr-text tabular-nums transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                    >
+                    <span class="w-24 text-right text-sm text-gr-sub tabular-nums">
+                      {{ listPrice(line.product, line.presentationId) != null ? (listPrice(line.product, line.presentationId) | money) : '—' }}
+                    </span>
+                    <button
+                      type="button" (click)="removeLine(line.uid)" [attr.aria-label]="'Quitar ' + line.productName"
+                      class="shrink-0 cursor-pointer rounded-sm p-1 text-gr-sub transition hover:bg-gr-danger-bg hover:text-gr-danger"
+                    >
+                      <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+            <label for="combo-add" class="mb-1.5 block text-xs text-gr-sub">{{ comboLines().length ? 'Agregar otro producto' : 'Busca y agrega los productos que trae el combo' }}</label>
+            <app-product-picker inputId="combo-add" [selected]="null" placeholder="Busca por nombre o código…" [invalid]="!!err('items')" (picked)="addComboProduct($event)" />
+            @if (err('items'); as e) { <p class="mt-1.5 text-xs text-gr-danger" role="alert">{{ e }}</p> }
+
+            <div class="mt-4 flex flex-wrap items-end gap-4">
+              <div>
+                <label for="combo-price" class="mb-1.5 block text-sm font-medium text-gr-text">Precio del combo (Bs)</label>
+                <input
+                  id="combo-price" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"
+                  [value]="comboPrice()" (input)="comboPrice.set(val($event))"
+                  [attr.aria-invalid]="err('comboPrice') ? 'true' : null" aria-describedby="combo-price-help"
+                  class="w-40 rounded-md border bg-gr-surface px-4 py-2.5 text-right text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                  [class]="err('comboPrice') ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+                >
+              </div>
+              <p id="combo-price-help" class="pb-2.5 text-sm" aria-live="polite">
+                @if (err('comboPrice'); as e) {
+                  <span class="text-gr-danger">{{ e }}</span>
+                } @else if (comboNormalPrice() != null) {
+                  <span class="text-gr-sub">Precio normal <span class="tabular-nums">{{ comboNormalPrice() | money }}</span></span>
+                  @if (comboSavings() != null) {
+                    <span class="text-gr-sub"> → Combo <span class="font-semibold text-gr-text tabular-nums">{{ comboPriceValue() | money }}</span></span>
+                    @if (comboSavings()! > 0) {
+                      <span class="font-medium text-gr-success"> (ahorro <span class="tabular-nums">{{ comboSavings() | money }}</span>)</span>
+                    } @else if (comboSavings()! < 0) {
+                      <span class="font-medium text-gr-warning"> (más caro que por separado)</span>
+                    }
+                  }
+                }
+              </p>
+            </div>
+          </fieldset>
+        }
+
+        <!-- 4. Vigencia y días -->
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label for="promo-dates" class="mb-1.5 block text-sm font-medium text-gr-text">Vigencia <span class="font-normal text-gr-sub">(opcional)</span></label>
+            <app-date-range-field inputId="promo-dates" [from]="startsAt" [to]="endsAt" placeholder="Siempre · elegir fechas" />
+            @if (err('dates'); as e) {
+              <p class="mt-1.5 text-xs text-gr-danger">{{ e }}</p>
+            } @else {
+              <p class="mt-1.5 text-xs text-gr-sub">Sin fechas, rige desde ya y hasta que la desactives.</p>
+            }
+          </div>
+          <fieldset>
+            <legend class="mb-1.5 block text-sm font-medium text-gr-text">Días <span class="font-normal text-gr-sub">(opcional)</span></legend>
+            <div class="flex gap-1.5">
+              @for (d of weekdays; track d.bit) {
+                <label
+                  class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-sm font-semibold transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gr-primary/40"
+                  [class]="hasDay(d.bit) ? 'border-gr-primary-dark bg-gr-primary-dark text-gr-primary-lite' : 'border-gr-border text-gr-sub hover:bg-gr-bg'"
+                  [title]="d.long"
+                >
+                  <input type="checkbox" class="sr-only" [checked]="hasDay(d.bit)" (change)="toggleDay(d.bit)">
+                  <span aria-hidden="true">{{ d.short }}</span>
+                  <span class="sr-only">{{ d.long }}</span>
+                </label>
+              }
+            </div>
+            <p class="mt-1.5 text-xs text-gr-sub">{{ daysMask() === 0 ? 'Ninguno marcado: todos los días.' : 'Solo los días marcados.' }}</p>
+          </fieldset>
+        </div>
+
+        <label class="flex w-fit cursor-pointer items-start gap-2.5">
+          <input type="checkbox" class="mt-0.5 h-4 w-4 cursor-pointer accent-gr-primary-dark" [checked]="isActive()" (change)="isActive.set($any($event.target).checked)">
+          <span class="text-sm text-gr-text">
+            Activa
+            <span class="block text-xs text-gr-sub">Desactívala para pausarla sin borrarla.</span>
+          </span>
+        </label>
+      }
+
+      <div class="flex items-center justify-end gap-3 border-t border-gr-border-lite pt-5">
+        <button
+          type="button" (click)="close.emit()" [disabled]="saving()"
+          class="cursor-pointer rounded-sm px-4 py-2.5 font-medium text-gr-sub transition hover:text-gr-text disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          Cancelar
+        </button>
+        <button
+          type="submit" [disabled]="saving()"
+          class="cursor-pointer rounded-sm bg-gr-primary-dark px-5 py-2.5 font-semibold text-gr-primary-lite transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {{ saving() ? 'Guardando…' : isEdit() ? 'Guardar cambios' : 'Crear promoción' }}
+        </button>
+      </div>
+    </form>
+  }
+</app-modal>

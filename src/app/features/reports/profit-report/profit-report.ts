@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, signal, viewChild } from '@angular/core';
+import { CompanyContextService } from '../../../core/services/company-context';
+import { toDateKey } from '../../../shared/local-date';
 import { FormsModule } from '@angular/forms';
 import { StatCard, StatCardTone } from '../../../shared/stat-card/stat-card';
 import { DataTable, DataTableColumn } from '../../../shared/data-table/data-table';
@@ -19,7 +21,7 @@ const GROUP_BY_OPTIONS: { value: ProfitReportGroupBy; label: string }[] = [
 ];
 
 function toDateInput(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return toDateKey(date);
 }
 
 function firstDayOfMonth(): Date {

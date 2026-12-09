@@ -21,6 +21,7 @@ export function resolveStockStatus(tracksStock: boolean, current: number, minimu
 @Component({
   selector: 'app-stock-badge',
   template: `
+    <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
     <span class="inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap" [class]="style().pill" [title]="tooltip()">
       <span class="h-2 w-2 shrink-0 rounded-full" [class]="style().dot"></span>
       @if (status() === 'NotTracked') {
@@ -32,6 +33,11 @@ export function resolveStockStatus(tracksStock: boolean, current: number, minimu
         }
       }
     </span>
+    <!-- 002: desglose por presentación ("4 paq. + 3 u."), si el producto se vende en paquetes. -->
+    @if (breakdown() && status() !== 'NotTracked' && tracksStock()) {
+      <span class="text-xs whitespace-nowrap text-gr-sub tabular-nums">{{ breakdown() }}</span>
+    }
+    </span>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -42,6 +48,8 @@ export class StockBadge {
   status = input<StockStatus | null | undefined>(null);
   unit = input<string | null>(null);
   showLabel = input<boolean>(true);
+  // Texto ya formateado por el backend (Product.stockBreakdown). null = sin presentaciones.
+  breakdown = input<string | null | undefined>(null);
 
   private effectiveStatus = computed<StockStatus>(
     () => this.status() ?? resolveStockStatus(this.tracksStock(), this.current(), this.minimum()),
@@ -64,6 +72,6 @@ export class StockBadge {
   tooltip = computed(() =>
     this.effectiveStatus() === 'NotTracked'
       ? 'Este producto no controla stock.'
-      : `${this.style().label}: ${this.current()} en stock, mínimo ${this.minimum()}.`,
+      : `${this.style().label}: ${this.current()} en stock${this.breakdown() ? ` (${this.breakdown()})` : ''}, mínimo ${this.minimum()}.`,
   );
 }

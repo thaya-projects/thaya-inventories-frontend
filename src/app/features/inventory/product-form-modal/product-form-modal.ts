@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { localToday } from '../../../shared/local-date';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -12,7 +13,8 @@ import { UnitsOfMeasureService } from '../../../core/services/units-of-measure';
 import { ProductImagesService } from '../../../core/services/product-images';
 import { InventoryMovementsService } from '../../../core/services/inventory-movements';
 import { CompanyContextService } from '../../../core/services/company-context';
-import { Product, ProductType } from '../../../core/models/product.model';
+import { Product, ProductPresentation, ProductType, SavePresentationRequest } from '../../../core/models/product.model';
+import { formatMoney, parseDecimal } from '../../../shared/money';
 import { Category } from '../../../core/models/category.model';
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZE_BYTES, ProductImage } from '../../../core/models/product-image.model';
 import { ToastService } from '../../../shared/toast/toast.service';
@@ -73,6 +75,49 @@ const NAME_EXAMPLES = [
 // Características que más se repiten entre rubros; cualquier otra se escribe a mano.
 const ATTRIBUTE_SUGGESTIONS = ['Marca', 'Modelo', 'Color', 'Talla', 'Material', 'Contenido', 'Garantía'];
 
+// 002 — una fila editable de "Presentaciones" (paquete, caja…). Los números se guardan como
+// texto mientras se escriben: se aceptan coma o punto y se validan al guardar.
+interface PresentationRow {
+  key: number;
+  id: string | null;
+  name: string;
+  factor: string;
+  salePrice: string;
+  barcode: string;
+  isDefaultForPurchase: boolean;
+  // Si viene de un atajo ("Pack"), el nombre se arma solo al cambiar cuántas trae: "Pack x6" → "Pack x12".
+  // Se apaga apenas la persona escribe su propio nombre.
+  autoBase?: string | null;
+  barcodeOpen?: boolean;
+}
+
+// Atajos de un toque. Genéricos (bebidas, abarrotes, ferretería, farmacia…): el nombre y
+// la cantidad se pueden cambiar después; "Otra" deja la fila en blanco.
+interface PresentationPreset {
+  label: string;
+  base: string | null;
+  factor: number | null;
+}
+
+const PRESENTATION_PRESETS: PresentationPreset[] = [
+  { label: 'Six pack', base: null, factor: 6 },
+  { label: 'Pack x12', base: 'Pack', factor: 12 },
+  { label: 'Docena', base: null, factor: 12 },
+  { label: 'Caja x24', base: 'Caja', factor: 24 },
+  { label: 'Caja', base: 'Caja', factor: null },
+  { label: 'Paquete', base: 'Paquete', factor: null },
+];
+
+type PresentationField = 'name' | 'factor' | 'salePrice' | 'barcode';
+
+interface PresentationErrors {
+  name?: string;
+  factor?: string;
+  salePrice?: string;
+}
+
+const PRESENTATION_NAME_MAX = 60;
+
 interface AttributeRow {
   id: number;
   key: string;
@@ -98,11 +143,6 @@ function toDatetimeLocalInput(iso: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// Fecha de hoy en hora local (toISOString daría mañana por la noche en Bolivia).
-function localToday(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 function fromDatetimeLocalInput(value: string | null): string | null {
   if (!value) return null;
@@ -159,9 +199,29 @@ export class ProductFormModal implements OnInit {
   showDiscount = signal(false);
   // Descuento, destacado y características solo se ven en la landing pública. Sin landing no
   // se muestran (lo ya guardado se conserva: el formulario los sigue enviando tal cual).
+  // Solo empresas que venden por paquete ven la opción; un producto que ya tiene paquetes la muestra igual.
+  sellsInPacks = computed(() => this.companyContext.sellsInPacks());
   hasStore = computed(() => this.companyContext.company()?.settings.hasPublicStorefront === true);
   editingCode = signal(false);
   categoryAsChips = computed(() => this.categoryOptions().length <= CATEGORY_CHIPS_MAX);
+
+  // 002 — Presentaciones: plegadas por defecto (un producto sin paquetes no pide nada nuevo).
+  showPresentations = signal(false);
+  // "unidades" se lee mejor que "und" dentro de una frase ("trae 6 unidades").
+  unitWord(): string {
+    const label = this.unitLabel();
+    return label === 'und' ? 'unidades' : label;
+  }
+  // Atajos que todavía no están cargados (no ofrecer "Pack x6" dos veces).
+  presentationPresets = computed(() => {
+    const used = new Set(this.presentationRows().map(r => r.name.trim().toLowerCase()));
+    return PRESENTATION_PRESETS.filter(p => !used.has(p.label.toLowerCase()));
+  });
+  presentationRows = signal<PresentationRow[]>([]);
+  presentationErrors = signal<Map<number, PresentationErrors>>(new Map());
+  private originalPresentations: ProductPresentation[] = [];
+  private presentationSeq = 0;
+  readonly presentationNameMax = PRESENTATION_NAME_MAX;
 
   // Aviso temprano de nombre repetido (el backend igual lo bloquea con 409).
   duplicateName = signal<string | null>(null);
@@ -346,6 +406,11 @@ export class ProductFormModal implements OnInit {
         this.showMore.set(
           product.hasVariants || (!this.isFactory() && (product.productType !== 'Finished' || !product.tracksStock)),
         );
+        if (product.presentations) {
+          this.setPresentations(product.presentations);
+        } else {
+          this.productsService.listPresentations(id).pipe(catchError(() => of([]))).subscribe(list => this.setPresentations(list));
+        }
         this.loading.set(false);
         this.loadImages(id);
       },
@@ -503,6 +568,198 @@ export class ProductFormModal implements OnInit {
     return { text: `Ganas Bs ${gain.toFixed(2)} por unidad (${Math.round((gain / price) * 100)} %).`, loss: false };
   }
 
+  // ── Presentaciones ────────────────────────────────────────────────
+  private setPresentations(list: ProductPresentation[]) {
+    const active = list.filter(p => p.isActive !== false).sort((a, b) => a.factor - b.factor);
+    this.originalPresentations = active;
+    this.presentationRows.set(
+      active.map(p => ({
+        key: ++this.presentationSeq,
+        id: p.id,
+        name: p.name,
+        factor: String(p.factor),
+        salePrice: p.salePrice != null ? String(p.salePrice) : '',
+        barcode: p.barcode ?? '',
+        isDefaultForPurchase: p.isDefaultForPurchase,
+      })),
+    );
+    if (active.length) {
+      this.showMore.set(true);
+      this.showPresentations.set(true);
+    }
+  }
+
+  togglePresentations() {
+    const open = !this.showPresentations();
+    this.showPresentations.set(open);
+  }
+
+  // Sin atajo: fila en blanco y foco en el nombre. Con atajo: nombre y cantidad ya puestos,
+  // y el foco va a lo que falta (cuántas trae o el precio).
+  addPresentation(preset?: PresentationPreset) {
+    const factor = preset?.factor != null ? String(preset.factor) : '';
+    this.presentationRows.update(list => [
+      ...list,
+      {
+        key: ++this.presentationSeq, id: null,
+        name: preset?.label ?? '', factor, salePrice: '', barcode: '', isDefaultForPurchase: false,
+        autoBase: preset?.base ?? null,
+      },
+    ]);
+    const key = this.presentationSeq;
+    const target = !preset ? 'name' : factor ? 'price' : 'factor';
+    setTimeout(() => document.getElementById(`presentation-${target}-${key}`)?.focus());
+  }
+
+  openBarcode(key: number) {
+    this.presentationRows.update(list => list.map(r => (r.key === key ? { ...r, barcodeOpen: true } : r)));
+    setTimeout(() => document.getElementById(`presentation-barcode-${key}`)?.focus());
+  }
+
+  // Un solo mensaje por fila (nombre, cantidad o precio), debajo de la fila.
+  presentationRowError(key: number): string | null {
+    const e = this.presentationErrors().get(key);
+    return e?.name ?? e?.factor ?? e?.salePrice ?? null;
+  }
+
+  removePresentation(key: number) {
+    this.presentationRows.update(list => list.filter(r => r.key !== key));
+    this.presentationErrors.update(map => {
+      const next = new Map(map);
+      next.delete(key);
+      return next;
+    });
+  }
+
+  updatePresentation(key: number, field: PresentationField, event: Event) {
+    const value = (event.target as HTMLInputElement).value;
+    this.presentationRows.update(list => list.map(r => {
+      if (r.key !== key) return r;
+      if (field === 'name') return { ...r, name: value, autoBase: null };
+      if (field === 'factor' && r.autoBase) {
+        const n = parseDecimal(value);
+        return { ...r, factor: value, name: n && n > 1 ? `${r.autoBase} x${value.trim()}` : r.autoBase };
+      }
+      return { ...r, [field]: value };
+    }));
+    // El error de esa celda se limpia al corregir (se vuelve a validar al guardar).
+    const errors = this.presentationErrors().get(key);
+    if (errors && field in errors) {
+      this.presentationErrors.update(map => {
+        const next = new Map(map);
+        const rest = { ...errors };
+        delete rest[field as keyof PresentationErrors];
+        next.set(key, rest);
+        return next;
+      });
+    }
+  }
+
+  // "Se compra así": una sola presentación (o ninguna = se compra por unidad).
+  setDefaultPurchase(key: number | null) {
+    this.presentationRows.update(list => list.map(r => ({ ...r, isDefaultForPurchase: r.key === key })));
+  }
+
+  noDefaultPurchase(): boolean {
+    return !this.presentationRows().some(r => r.isDefaultForPurchase);
+  }
+
+  // "Por unidad: Bs 9,00 (ahorro 10 % vs. unidad)".
+  presentationHint(row: PresentationRow): { text: string; tone: 'sub' | 'success' | 'warning' } | null {
+    const factor = parseDecimal(row.factor);
+    if (row.salePrice.trim() === '') {
+      return factor && factor > 1 ? { text: 'Sin precio de venta: solo se compra así.', tone: 'sub' } : null;
+    }
+    const price = parseDecimal(row.salePrice);
+    if (price == null || !factor || factor <= 1) return null;
+    const perUnit = price / factor;
+    const base = `Por unidad: ${formatMoney(perUnit)}`;
+    const unitPrice = Number(this.form.controls.salePrice.value);
+    if (!unitPrice) return { text: base, tone: 'sub' };
+    const pct = Math.round((1 - perUnit / unitPrice) * 100);
+    if (pct > 0) return { text: `${base} (ahorro ${pct} % vs. unidad)`, tone: 'success' };
+    if (pct < 0) return { text: `${base} (${-pct} % más caro que la unidad)`, tone: 'warning' };
+    return { text: `${base} (igual que la unidad)`, tone: 'sub' };
+  }
+
+  presentationError(key: number, field: keyof PresentationErrors): string | null {
+    return this.presentationErrors().get(key)?.[field] ?? null;
+  }
+
+  // Filas totalmente vacías no cuentan (abrió la sección y no cargó nada).
+  private filledPresentationRows(): PresentationRow[] {
+    return this.presentationRows().filter(r => r.name.trim() || r.factor.trim() || r.salePrice.trim() || r.barcode.trim());
+  }
+
+  private validatePresentations(): boolean {
+    if (this.form.controls.hasVariants.value) return true;
+    const errors = new Map<number, PresentationErrors>();
+    const seen = new Set<string>();
+    for (const row of this.filledPresentationRows()) {
+      const e: PresentationErrors = {};
+      const name = row.name.trim();
+      if (!name) e.name = 'Ponle un nombre, ej. Paquete x6.';
+      else if (name.length > PRESENTATION_NAME_MAX) e.name = `Máximo ${PRESENTATION_NAME_MAX} caracteres.`;
+      else if (seen.has(name.toLowerCase())) e.name = 'Ya hay otra con este nombre.';
+      seen.add(name.toLowerCase());
+      const factor = parseDecimal(row.factor);
+      if (factor == null || factor <= 1) e.factor = 'Debe traer más de 1 unidad.';
+      if (row.salePrice.trim() !== '') {
+        const price = parseDecimal(row.salePrice);
+        if (price == null || price < 0) e.salePrice = 'Precio no válido.';
+      }
+      if (Object.keys(e).length) errors.set(row.key, e);
+    }
+    this.presentationErrors.set(errors);
+    if (errors.size) {
+      this.showMore.set(true);
+      this.showPresentations.set(true);
+    }
+    return errors.size === 0;
+  }
+
+  private presentationPayload(row: PresentationRow): SavePresentationRequest {
+    const price = row.salePrice.trim() === '' ? null : parseDecimal(row.salePrice);
+    return {
+      name: row.name.trim(),
+      factor: parseDecimal(row.factor)!,
+      salePrice: price == null ? null : Math.round(price * 100) / 100,
+      barcode: row.barcode.trim() || null,
+      isDefaultForPurchase: row.isDefaultForPurchase,
+      // El backend ordena por sortOrder: el orden de las filas del formulario.
+      sortOrder: Math.max(0, this.presentationRows().findIndex(r => r.key === row.key)),
+      isActive: true,
+    };
+  }
+
+  // Después de guardar el producto: crea las nuevas, actualiza las cambiadas y borra las quitadas.
+  // Primero se quita la marca "Se compra así" de las que la pierden, para no tener dos a la vez.
+  private savePresentations(productId: string): Observable<unknown> {
+    if (this.form.controls.hasVariants.value) return of(null);
+    const rows = this.filledPresentationRows();
+    const keptIds = new Set(rows.filter(r => r.id).map(r => r.id!));
+    const original = new Map(this.originalPresentations.map(p => [p.id, p]));
+    const ops: Observable<unknown>[] = [];
+
+    for (const p of this.originalPresentations) {
+      if (!keptIds.has(p.id)) ops.push(this.productsService.deletePresentation(productId, p.id));
+    }
+    const changed = (row: PresentationRow) => {
+      const before = original.get(row.id!);
+      const next = this.presentationPayload(row);
+      return !before || before.name !== next.name || before.factor !== next.factor || before.salePrice !== next.salePrice
+        || (before.barcode ?? null) !== next.barcode || before.isDefaultForPurchase !== next.isDefaultForPurchase;
+    };
+    const updates = rows.filter(r => r.id && changed(r));
+    // Las que dejan de ser "Se compra así" van antes que la que la gana.
+    updates.sort((a, b) => Number(a.isDefaultForPurchase) - Number(b.isDefaultForPurchase));
+    for (const row of updates) ops.push(this.productsService.updatePresentation(productId, row.id!, this.presentationPayload(row)));
+    for (const row of rows.filter(r => !r.id)) ops.push(this.productsService.createPresentation(productId, this.presentationPayload(row)));
+
+    if (!ops.length) return of(null);
+    return concat(...ops).pipe(toArray());
+  }
+
   pickCategory(id: string) {
     this.form.controls.categoryId.setValue(this.form.controls.categoryId.value === id ? '' : id);
   }
@@ -634,6 +891,11 @@ export class ProductFormModal implements OnInit {
       return;
     }
 
+    if (!this.validatePresentations()) {
+      this.errorMessage.set('Revisa las presentaciones marcadas en rojo.');
+      return;
+    }
+
     const value = this.form.getRawValue();
 
     const discountStartsAt = fromDatetimeLocalInput(value.discountStartsAt ?? '');
@@ -675,6 +937,7 @@ export class ProductFormModal implements OnInit {
       : mode === 'set' && hasQty && qty !== this.currentStock() ? 'set'
       : null;
     let stockFailed = false;
+    let presentationsError: string | null = null;
 
     let savedProduct: Product | null = null;
 
@@ -688,7 +951,7 @@ export class ProductFormModal implements OnInit {
           // El movimiento exige unidad (el producto no): sin unidad no se puede mover stock.
           const unitOfMeasureId = product.unitOfMeasureId ?? basePayload.unitOfMeasureId;
           if (!unitOfMeasureId) { stockFailed = true; return of(null); }
-          const common = { date: localToday(), warehouseId: null, productId: product.id, variantId: null, unitOfMeasureId };
+          const common = { date: localToday(this.companyContext.timeZone()), warehouseId: null, productId: product.id, variantId: null, unitOfMeasureId };
           const op$ = stockOp === 'in'
             ? this.movementsService.create({
                 ...common, movementType: 'In', quantity: qty, unitCost: value.unitCost ?? null,
@@ -706,6 +969,14 @@ export class ProductFormModal implements OnInit {
             catchError(() => { stockFailed = true; return of(null); }),
           );
         }),
+        switchMap(() =>
+          this.savePresentations(savedProduct!.id).pipe(
+            catchError((err: HttpErrorResponse) => {
+              presentationsError = this.mapError(err);
+              return of(null);
+            }),
+          ),
+        ),
         switchMap(() => this.uploadPending(savedProduct!.id)),
         switchMap(() =>
           this.featureOnSave() && !this.isFeatured() ? this.productsService.feature(savedProduct!.id) : of(null),
@@ -716,6 +987,13 @@ export class ProductFormModal implements OnInit {
       .subscribe({
         next: product => {
           this.submitting.set(false);
+          if (presentationsError) {
+            // El producto quedó guardado: se recargan las presentaciones para ver cuáles entraron.
+            this.productsService.listPresentations(product.id).pipe(catchError(() => of([]))).subscribe(list => this.setPresentations(list));
+            this.errorMessage.set(`El producto se guardó, pero no todas las presentaciones: ${presentationsError}`);
+            this.saved.emit(product);
+            return;
+          }
           if (stockFailed) this.toast.error('El producto se guardó, pero no se pudo actualizar el stock. Revisa que tenga unidad (Más opciones → Se cuenta en) o hazlo desde Movimientos.');
           this.saved.emit(product);
           this.close.emit();
@@ -727,6 +1005,8 @@ export class ProductFormModal implements OnInit {
             this.pending().forEach(p => URL.revokeObjectURL(p.preview));
             this.pending.set([]);
             this.loadImages(savedProduct.id);
+            // Las presentaciones ya se crearon: recargarlas con su id para que un segundo "Guardar" no las cree de nuevo.
+            this.productsService.listPresentations(savedProduct.id).pipe(catchError(() => of([]))).subscribe(list => this.setPresentations(list));
             this.errorMessage.set(`El producto se guardó, pero una foto no se pudo subir: ${this.mapError(err)}`);
           } else {
             this.errorMessage.set(this.mapError(err));

@@ -1,9 +1,10 @@
+import { parseDecimal } from '../../shared/money';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { CompanyService } from '../../core/services/company';
-import { CompanyContextService } from '../../core/services/company-context';
+import { CompanyContextService, DEFAULT_TIME_ZONE } from '../../core/services/company-context';
 import { ToastService } from '../../shared/toast/toast.service';
 import { subscriptionStatusBadgeClass, subscriptionStatusLabel } from '../../shared/subscription-status';
 import { billingCycleLabel } from '../../shared/billing-cycle';
@@ -55,9 +56,25 @@ export class CompanyProfilePage {
   presetLabel = computed(() => MODULE_PRESETS[inferPreset(this.company()?.settings)].label);
 
   showMpPrefix = computed(() => this.company()?.settings.usesProduction === true);
+  // Lotes: solo para quien los usa o produce. A una tienda de "compran y venden" no le sirve.
+  showLotCodes = computed(() => this.company()?.settings.usesLots === true || this.company()?.settings.usesProduction === true);
+  // Iniciales para el lugar del logo cuando todavía no hay uno ("Licorería Demo" → "LD").
+  initials = computed(() =>
+    (this.company()?.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('') || '·');
 
   savingProfile = signal(false);
   savingLotSettings = signal(false);
+  savingSalesSettings = signal(false);
+
+  // Zonas horarias que el navegador conoce (Intl.supportedValuesOf es Baseline 2022).
+  // Si no está disponible, al menos la actual y la de Bolivia.
+  readonly timeZones: string[] = (() => {
+    try {
+      return Intl.supportedValuesOf('timeZone');
+    } catch {
+      return [DEFAULT_TIME_ZONE];
+    }
+  })();
   uploadingLogo = signal(false);
   logoError = signal<string | null>(null);
 
@@ -76,6 +93,14 @@ export class CompanyProfilePage {
     lotCodePrefixMp: ['MP', Validators.maxLength(10)],
     lotCodePrefixPt: ['PT', Validators.maxLength(10)],
     includeProductCode: [false],
+  });
+
+  // 002 — ajustes del mostrador: zona horaria, caja por usuario y tope del descuento manual.
+  salesSettingsForm = this.fb.nonNullable.group({
+    timeZone: [DEFAULT_TIME_ZONE, Validators.required],
+    usesCashRegister: [false],
+    sellsInPacks: [false],
+    maxManualDiscountPercent: [10, [Validators.required, Validators.min(0), Validators.max(100)]],
   });
 
   activeModules = computed(() => this.company()?.settings.activeModules ?? []);
@@ -123,6 +148,13 @@ export class CompanyProfilePage {
         address: c.address ?? '',
       });
 
+      this.salesSettingsForm.reset({
+        timeZone: this.companyContext.timeZone(),
+        usesCashRegister: this.companyContext.usesCashRegister(),
+        sellsInPacks: this.companyContext.sellsInPacks(),
+        maxManualDiscountPercent: this.companyContext.maxManualDiscountPercent(),
+      });
+
       this.lotSettingsForm.reset({
         lotCodeMode: c.settings.lotCodeMode === 'auto' ? 'auto' : 'manual',
         lotCodePrefixMp: c.settings.lotCodePrefixMp || 'MP',
@@ -160,6 +192,43 @@ export class CompanyProfilePage {
         error: () => {
           this.savingLotSettings.set(false);
           this.toast.error('No se pudo guardar la configuración de lotes.');
+        },
+      });
+  }
+
+  saveSalesSettings() {
+    if (this.salesSettingsForm.invalid) {
+      this.salesSettingsForm.markAllAsTouched();
+      return;
+    }
+    const raw = this.salesSettingsForm.getRawValue();
+    // Acepta "12,5" o "12.5"; letras o fuera de 0–100 se marcan en el campo en vez de ir al servidor.
+    const percent = parseDecimal(raw.maxManualDiscountPercent);
+    if (percent == null || percent < 0 || percent > 100) {
+      const control = this.salesSettingsForm.controls.maxManualDiscountPercent;
+      control.setErrors({ range: true });
+      control.markAsTouched();
+      return;
+    }
+    this.savingSalesSettings.set(true);
+    this.companyService
+      .updateSettings({
+        settings: {
+          timeZone: raw.timeZone,
+          usesCashRegister: raw.usesCashRegister,
+          sellsInPacks: raw.sellsInPacks,
+          maxManualDiscountPercent: percent,
+        },
+      })
+      .subscribe({
+        next: updated => {
+          this.companyContext.setCompany(updated);
+          this.savingSalesSettings.set(false);
+          this.toast.success('Ajustes de ventas y caja guardados.');
+        },
+        error: (err: HttpErrorResponse) => {
+          this.savingSalesSettings.set(false);
+          this.toast.error(typeof err.error?.error === 'string' ? err.error.error : 'No se pudieron guardar los ajustes.');
         },
       });
   }

@@ -60,7 +60,9 @@
       <ul [formArrayName]="'items'" class="space-y-3">
         @for (item of itemsArray.controls; track $index; let i = $index) {
           <li [formGroupName]="i" class="rounded-lg border border-gr-border-lite p-4">
-            <div class="grid grid-cols-2 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_6.5rem_8rem_7rem_2rem]">
+            @let presentations = presentationsFor(i);
+            <div class="grid grid-cols-2 items-end gap-3"
+                 [class]="presentations.length ? 'sm:grid-cols-[minmax(0,1fr)_5.5rem_8.5rem_8rem_7rem_2rem]' : 'sm:grid-cols-[minmax(0,1fr)_6.5rem_8rem_7rem_2rem]'">
               <div class="col-span-2 sm:col-span-1">
                 <label [for]="'product-' + i" class="mb-1 block text-xs font-medium text-gr-sub">Producto</label>
 <app-product-picker
@@ -78,8 +80,22 @@
                   class="w-full rounded-md border border-gr-border bg-gr-surface px-3 py-2 text-sm text-gr-text tabular-nums transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                 >
               </div>
+              @if (presentations.length) {
+                <div>
+                  <label [for]="'presentation-' + i" class="mb-1 block text-xs font-medium text-gr-sub">Se compra en</label>
+                  <select
+                    [id]="'presentation-' + i" [value]="item.get('presentationId')!.value" (change)="onPresentationChange(i, $event)"
+                    class="w-full truncate rounded-md border border-gr-border bg-gr-surface px-2.5 py-2 text-sm text-gr-text transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+                  >
+                    <option value="">Unidad</option>
+                    @for (p of presentations; track p.id) {
+                      <option [value]="p.id" [title]="p.name">{{ p.name }}</option>
+                    }
+                  </select>
+                </div>
+              }
               <div>
-                <label [for]="'cost-' + i" class="mb-1 block text-xs font-medium text-gr-sub">Costo c/u (Bs)</label>
+                <label [for]="'cost-' + i" class="mb-1 block truncate text-xs font-medium text-gr-sub" [title]="lineFactor(i) > 1 ? 'Costo por ' + (selectedPresentation(i)?.name ?? '') : 'Costo por unidad'">{{ lineFactor(i) > 1 ? 'Costo c/' + (selectedPresentation(i)?.name ?? '') : 'Costo c/u' }} (Bs)</label>
                 <input
                   [id]="'cost-' + i" type="number" min="0" step="any" inputmode="decimal" formControlName="unitCost"
                   class="w-full rounded-md border bg-gr-surface px-3 py-2 text-sm text-gr-text tabular-nums transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
@@ -100,6 +116,13 @@
                 </svg>
               </button>
             </div>
+
+            @if (lineFactor(i) > 1 && baseUnitCost(i) > 0) {
+              <p class="mt-2 text-xs text-gr-sub tabular-nums">
+                = <span class="font-medium text-gr-text">{{ baseUnitCost(i) | money }}</span> por unidad
+                @if (baseQuantityText(i); as qtyText) { · {{ qtyText }} }
+              </p>
+            }
 
             <!-- Control de precio: comparación con la última compra y margen contra el precio de venta. -->
             @if (reference(i) || marginCheck(i)) {

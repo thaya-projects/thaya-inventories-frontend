@@ -1,6 +1,15 @@
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, signal, viewChild } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { DatePipe } from '@angular/common';
+import { FormControl } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { debounceTime, merge } from 'rxjs';
+import { DateRangeField } from '../../../shared/date-range-field/date-range-field';
+import { LocalDateTimePipe } from '../../../shared/pipes/local-date-time.pipe';
+import { MoneyPipe } from '../../../shared/pipes/money.pipe';
+import { formatMoney } from '../../../shared/money';
+import { AuthService } from '../../../core/services/auth';
+import { UsersService } from '../../../core/services/users';
+import { TeamUser } from '../../../core/models/user.model';
 import { DataTable, DataTableColumn } from '../../../shared/data-table/data-table';
 import { SalesOrdersService } from '../../../core/services/sales-orders';
 import { SalesOrder, SalesOrderStatus } from '../../../core/models/sales-order.model';
@@ -16,7 +25,7 @@ const STATUS_VALUES: SalesOrderStatus[] = ['Pending', 'Dispatched', 'Delivered',
 
 @Component({
   selector: 'app-sales-orders-list',
-  imports: [DataTable, RouterLink, DatePipe, SalesOrderDetailModal, SalesTabs],
+  imports: [DataTable, RouterLink, LocalDateTimePipe, MoneyPipe, DateRangeField, SalesOrderDetailModal, SalesTabs],
   templateUrl: './sales-orders-list.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -33,6 +42,16 @@ export class SalesOrdersList {
   statusFilter = signal<StatusFilter>('all');
 
   selectedOrderId = signal<string | null>(null);
+  autoPrintTicket = signal(false);
+
+  // 002 — filtros por fechas (días locales de la empresa) y por vendedor (solo Admin).
+  private auth = inject(AuthService);
+  private usersService = inject(UsersService);
+  isAdmin = computed(() => this.auth.currentUser()?.role === 'Admin');
+  dateFrom = new FormControl<string | null>('');
+  dateTo = new FormControl<string | null>('');
+  salespersonId = signal('');
+  salespeople = signal<TeamUser[]>([]);
 
   private companyContext = inject(CompanyContextService);
   isFactory = computed(() => this.companyContext.company()?.settings?.usesProduction === true);
@@ -54,7 +73,7 @@ export class SalesOrdersList {
       .map(t => PAYMENT_TYPE_LABELS[t as PaymentMethodType] ?? 'Otro')
       .join(' + ');
     if (o.total > 0 && due <= 0.009) return { label: methods || 'Pagada', detail: null, tone: 'paid' };
-    if (paid > 0) return { label: `Debe Bs ${due.toFixed(2)}`, detail: methods ? `Pagó ${paid.toFixed(2)} · ${methods}` : null, tone: 'partial' };
+    if (paid > 0) return { label: `Debe ${formatMoney(due)}`, detail: methods ? `Pagó ${formatMoney(paid)} · ${methods}` : null, tone: 'partial' };
     return { label: 'Sin cobrar', detail: null, tone: 'none' };
   };
 
@@ -67,9 +86,9 @@ export class SalesOrdersList {
 
   columns = computed<DataTableColumn<SalesOrder>[]>(() => [
     { key: 'number', label: '#' },
-    { key: 'date', label: 'Fecha', cellTemplate: this.dateTpl() },
+    { key: 'soldAt', label: 'Fecha y hora', cellTemplate: this.dateTpl() },
     { key: 'customerName', label: 'Cliente', cellTemplate: this.customerTpl() },
-    { key: 'total', label: 'Total', cellTemplate: this.totalTpl() },
+    { key: 'total', label: 'Total', align: 'right', cellTemplate: this.totalTpl() },
     { key: 'paidAmount', label: 'Cobro', cellTemplate: this.paymentTpl() },
     { key: 'status', label: 'Estado', cellTemplate: this.statusTpl() },
     { key: 'id', label: '', cellTemplate: this.actionsTpl() },
@@ -86,8 +105,33 @@ export class SalesOrdersList {
     const viewId = this.route.snapshot.queryParamMap.get('view');
     if (viewId) {
       this.selectedOrderId.set(viewId);
+      // Recién cobrada con "imprimir siempre": el detalle imprime el ticket al abrir.
+      this.autoPrintTicket.set(this.route.snapshot.queryParamMap.get('print') === 'ticket');
     }
 
+    // El rango viene como "YYYY-MM-DDTHH:mm" del selector: solo importa el día (el backend
+    // lo toma como día local de la empresa, de 00:00 a 23:59).
+    // El rango escribe "desde" y "hasta" uno tras otro: se espera a los dos para pedir una sola vez.
+    merge(this.dateFrom.valueChanges, this.dateTo.valueChanges)
+      .pipe(debounceTime(50), takeUntilDestroyed())
+      .subscribe(() => {
+        this.page.set(1);
+        this.load();
+      });
+
+    if (this.isAdmin()) {
+      this.usersService.list().subscribe({
+        next: users => this.salespeople.set(users.filter(u => u.role === 'Admin' || u.role === 'Assistant')),
+        error: () => this.salespeople.set([]),
+      });
+    }
+
+    this.load();
+  }
+
+  setSalesperson(id: string) {
+    this.salespersonId.set(id);
+    this.page.set(1);
     this.load();
   }
 
@@ -98,7 +142,11 @@ export class SalesOrdersList {
     const filter = this.statusFilter();
     const status = filter === 'all' ? undefined : filter;
 
-    this.salesOrdersService.list(this.page(), this.pageSize(), { status }).subscribe({
+    const dateFrom = this.dateFrom.value ? this.dateFrom.value.slice(0, 10) : undefined;
+    const dateTo = this.dateTo.value ? this.dateTo.value.slice(0, 10) : undefined;
+    const salespersonId = this.isAdmin() && this.salespersonId() ? this.salespersonId() : undefined;
+
+    this.salesOrdersService.list(this.page(), this.pageSize(), { status, dateFrom, dateTo, salespersonId }).subscribe({
       next: result => {
         this.orders.set(result.items);
         this.totalCount.set(result.totalCount);
@@ -134,6 +182,7 @@ export class SalesOrdersList {
 
   closeDetail() {
     this.selectedOrderId.set(null);
+    this.autoPrintTicket.set(false);
   }
 
   // Se recarga del servidor: la respuesta de despachar/cancelar no trae lo cobrado

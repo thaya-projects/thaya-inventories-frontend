@@ -1,0 +1,54 @@
+<dialog
+  #dialog
+  closedby="any"
+  [attr.aria-labelledby]="titleId"
+  (close)="onClose()"
+  (keydown.escape)="$event.stopPropagation()"
+  class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-lg bg-gr-surface p-0 text-gr-text shadow-[0_16px_48px_rgb(29_43_31/0.22)]"
+>
+  <form method="dialog" (submit)="onSubmit($event)" class="p-6">
+    <h1 [id]="titleId" class="text-lg font-semibold text-gr-text">Abrir caja</h1>
+    <p class="mt-1 text-sm text-gr-sub">Cuenta el efectivo con el que empiezas el turno.</p>
+
+    <label [for]="inputId" class="mt-5 mb-1.5 block text-sm font-medium text-gr-text">Efectivo inicial (Bs)</label>
+    <input
+      #amountField
+      [id]="inputId"
+      name="openingAmount"
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      enterkeyhint="done"
+      autofocus
+      placeholder="0,00"
+      [value]="amount()"
+      (input)="onInput($event)"
+      [attr.aria-invalid]="error() ? 'true' : null"
+      [attr.aria-describedby]="errorId"
+      class="w-full rounded-md border bg-gr-surface px-4 py-3 text-right text-xl font-semibold text-gr-text tabular-nums placeholder-gr-muted transition focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+      [class]="error() ? 'border-gr-danger' : 'border-gr-border focus:border-gr-primary'"
+    >
+    <p [id]="errorId" class="mt-1.5 min-h-4 text-xs" [class]="error() ? 'text-gr-danger' : 'text-gr-sub'" aria-live="polite">
+      @if (error()) {
+        {{ error() }}
+      } @else if (suggestion() != null) {
+        Sugerido: lo que contaste en tu último cierre.
+      }
+    </p>
+
+    <div class="mt-5 flex items-center justify-end gap-2">
+      <button
+        type="submit" value="cancel" formnovalidate
+        class="cursor-pointer rounded-md px-4 py-2.5 text-sm font-medium text-gr-sub transition hover:bg-gr-bg hover:text-gr-text"
+      >
+        Cancelar
+      </button>
+      <button
+        type="submit" value="open" [disabled]="submitting()"
+        class="cursor-pointer rounded-md bg-gr-primary-dark px-5 py-2.5 text-sm font-semibold text-gr-primary-lite transition hover:bg-gr-primary disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {{ submitting() ? 'Abriendo…' : 'Abrir caja' }}
+      </button>
+    </div>
+  </form>
+</dialog>

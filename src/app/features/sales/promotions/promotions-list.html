@@ -1,0 +1,130 @@
+<div class="mb-6 flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+  <div>
+    <h1 class="text-2xl font-bold text-gr-text">Promociones</h1>
+    <p class="mt-1 text-gr-sub">Ofertas, precios por cantidad y combos. El punto de venta las aplica solo.</p>
+  </div>
+  <button
+    type="button" (click)="openCreate()"
+    class="cursor-pointer rounded-sm bg-gr-primary-dark px-4 py-2.5 font-semibold text-gr-primary-lite transition hover:brightness-95"
+  >
+    + Nueva promoción
+  </button>
+</div>
+
+<app-sales-tabs active="promotions" />
+
+@if (editingId() !== null) {
+  <app-promotion-form-modal [promotionId]="editingId() || null" (close)="closeModal()" (saved)="onSaved()" />
+}
+
+<search class="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+  <div class="flex flex-wrap gap-2" role="group" aria-label="Filtrar por estado">
+    @for (opt of statusOptions; track opt.value) {
+      <button
+        type="button" (click)="setStatus(opt.value)" [attr.aria-pressed]="statusFilter() === opt.value"
+        class="cursor-pointer rounded-sm px-3.5 py-2 text-sm font-medium transition-colors"
+        [class]="statusFilter() === opt.value ? 'bg-gr-primary-dark text-gr-primary-lite' : 'text-gr-sub hover:bg-gr-bg'"
+      >
+        {{ opt.label }}
+      </button>
+    }
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    <label for="promo-type" class="sr-only">Tipo de promoción</label>
+    <select
+      id="promo-type" [value]="typeFilter()" (change)="setType($any($event.target).value)"
+      class="rounded-md border border-gr-border bg-gr-surface px-3 py-2 text-sm text-gr-text transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30"
+    >
+      @for (opt of typeOptions; track opt.value) {
+        <option [value]="opt.value">{{ opt.label }}</option>
+      }
+    </select>
+    <label for="promo-search" class="sr-only">Buscar promoción</label>
+    <input
+      id="promo-search" type="search" placeholder="Buscar por nombre…" autocomplete="off" spellcheck="false"
+      [value]="search()" (input)="onSearch($event)"
+      class="w-full rounded-md border border-gr-border bg-gr-surface px-3.5 py-2 text-sm text-gr-text placeholder-gr-muted transition focus:border-gr-primary focus:outline-none focus:ring-2 focus:ring-gr-primary/30 sm:w-56"
+    >
+  </div>
+</search>
+
+@if (errorMessage()) {
+  <div class="mb-6 rounded-sm border border-gr-danger/20 bg-gr-danger-bg px-4 py-3 text-sm text-gr-danger">
+    {{ errorMessage() }}
+  </div>
+}
+
+@if (loading()) {
+  <p class="text-gr-sub">Cargando promociones...</p>
+} @else {
+  <app-data-table
+    [columns]="columns()"
+    [rows]="promotions()"
+    [serverSide]="true"
+    [currentPage]="page()"
+    [totalItems]="totalCount()"
+    [pageSize]="pageSize()"
+    (pageChange)="onPageChange($event)"
+    (pageSizeChange)="onPageSizeChange($event)"
+    [emptyMessage]="statusFilter() === 'all' && typeFilter() === 'all' && !search() ? 'Todavía no hay promociones. Crea la primera con «+ Nueva promoción».' : 'Ninguna promoción coincide con el filtro.'"
+  />
+}
+
+<ng-template #nameTpl let-p>
+  <div class="min-w-0 max-w-64">
+    <p class="truncate font-medium text-gr-text" [title]="p.name">{{ p.name }}</p>
+    <p class="text-xs text-gr-sub">{{ typeLabel(p) }}</p>
+  </div>
+</ng-template>
+
+<ng-template #targetTpl let-p>
+  <div class="min-w-0 max-w-64">
+    @if (p.type === 'Combo') {
+      <p class="text-gr-text">{{ p.comboItems.length }} {{ p.comboItems.length === 1 ? 'producto' : 'productos' }}</p>
+      @if (p.comboItems.length) {
+        @let summary = comboSummary(p);
+        <p class="truncate text-xs text-gr-sub" [title]="summary">{{ summary }}</p>
+      }
+    } @else {
+      <p class="truncate text-gr-text" [title]="p.productName ?? ''">{{ p.productName ?? '—' }}</p>
+      <p class="truncate text-xs text-gr-sub">{{ p.presentationName ?? 'Unidad' }}</p>
+    }
+  </div>
+</ng-template>
+
+<ng-template #ruleTpl let-p>
+  <span class="block text-right font-semibold whitespace-nowrap text-gr-text tabular-nums">{{ rule(p) }}</span>
+</ng-template>
+
+<ng-template #validityTpl let-p>
+  <div class="text-sm whitespace-nowrap tabular-nums">
+    @if (!p.startsAt && !p.endsAt) {
+      <span class="text-gr-sub">Siempre</span>
+    } @else {
+      <span class="block text-gr-text">{{ p.startsAt ? (p.startsAt | localDateTime) : 'Desde ya' }}</span>
+      <span class="block text-xs text-gr-sub">hasta {{ p.endsAt ? (p.endsAt | localDateTime) : 'sin fin' }}</span>
+    }
+    @if (days(p); as d) {
+      <span class="mt-0.5 block text-xs text-gr-sub">{{ d }}</span>
+    }
+  </div>
+</ng-template>
+
+<ng-template #statusTpl let-p>
+  <span class="rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap" [class]="statusBadge(p)">{{ statusLabel(p) }}</span>
+</ng-template>
+
+<ng-template #actionsTpl let-p>
+  <div class="flex items-center justify-end gap-3 whitespace-nowrap">
+    <button type="button" (click)="openEdit(p)" class="cursor-pointer text-sm font-medium text-gr-primary transition hover:text-gr-gold">
+      Editar
+    </button>
+    <button
+      type="button" (click)="toggleActive(p)" [disabled]="updatingId() === p.id"
+      class="cursor-pointer text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
+      [class]="p.isActive ? 'text-gr-danger hover:brightness-90' : 'text-gr-success hover:brightness-90'"
+    >
+      {{ p.isActive ? 'Desactivar' : 'Activar' }}
+    </button>
+  </div>
+</ng-template>

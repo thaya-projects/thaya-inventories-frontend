@@ -103,7 +103,12 @@ export class Sidebar {
     // Caja sí desglosa Pagos/Métodos de pago como grupo — a diferencia de los
     // demás catálogos, son dos pantallas igual de importantes, no una
     // secundaria dentro de otra.
-    const cashChildren: NavChild[] = [{ label: 'Pagos', route: '/cash/payments' }];
+    // 002: con caja por usuario, "Mi caja" va primero (es lo que el cajero usa a diario).
+    const usesCashRegister = this.companyContext.usesCashRegister();
+    const cashChildren: NavChild[] = [];
+    if (usesCashRegister && (isAdmin || isAssistant)) cashChildren.push({ label: 'Mi caja', route: '/cash/register' });
+    if (usesCashRegister && isAdmin) cashChildren.push({ label: 'Cierres de caja', route: '/cash/sessions' });
+    cashChildren.push({ label: 'Pagos', route: '/cash/payments' });
     if (isAdmin || isAssistant) cashChildren.push({ label: 'Por cobrar', route: '/cash/receivables' });
     if (isAdmin) cashChildren.push({ label: 'Por pagar', route: '/cash/payables' });
     if (isAdmin) cashChildren.push({ label: 'Métodos de pago', route: '/cash/methods' });
@@ -113,7 +118,18 @@ export class Sidebar {
     // categorías, unidades, almacenes, movimientos) se navegan desde dentro
     // de cada pantalla (ver toolbars de sales-orders-list/purchases-list/products-list).
     const items: NavItem[] = [{ label: 'Inicio', route: '/dashboard', icon: 'grid' }];
-    if (showSales) items.push({ label: 'Ventas', route: '/sales', icon: 'cart' });
+    if (showSales && isAdmin) {
+      items.push({
+        label: 'Ventas',
+        icon: 'cart',
+        children: [
+          { label: 'Ventas', route: '/sales' },
+          { label: 'Promociones', route: '/sales/promotions' },
+        ],
+      });
+    } else if (showSales) {
+      items.push({ label: 'Ventas', route: '/sales', icon: 'cart' });
+    }
     if (showPurchases) items.push({ label: 'Compras', route: '/purchases', icon: 'inbox' });
     if (showInventory) items.push({ label: 'Inventario', route: '/inventory/products', icon: 'box' });
     if (showCash) items.push({ label: 'Caja', icon: 'wallet', children: cashChildren });
