@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { forkJoin } from 'rxjs';
+import { catchError, forkJoin, of } from 'rxjs';
 import { CompanyService } from './company';
 import { CompanyProfile } from '../models/company-profile.model';
 import { CompanySubscriptionView } from '../models/company-subscription-view.model';
@@ -38,13 +38,16 @@ export class CompanyContextService {
     this.loaded = true;
     this.loading.set(true);
 
+    // Cada pedido falla por su cuenta: si la suscripción no responde, igual se
+    // necesitan los ajustes de la empresa (caja, zona horaria, paquetes) y viceversa.
     forkJoin({
-      company: this.companyService.get(),
-      subscription: this.companyService.getSubscription(),
+      company: this.companyService.get().pipe(catchError(() => of(null))),
+      subscription: this.companyService.getSubscription().pipe(catchError(() => of(null))),
     }).subscribe({
       next: ({ company, subscription }) => {
         this.companySig.set(company);
         this.subscriptionSig.set(subscription);
+        if (!company) this.errorMessage.set('No se pudo cargar la información de la empresa.');
         this.loading.set(false);
       },
       error: () => {
